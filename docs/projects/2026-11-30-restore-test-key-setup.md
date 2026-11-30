@@ -12,7 +12,7 @@ column).
 | key | default | |
 |---|---|---|
 | `restoreTests.autoRegister` | `false` | only an explicit `true`, and only with `restoreTests.enabled: true` |
-| `restoreTests.autoRegisterCluster` | `""` | the Kasten cluster's name in IssAssist; empty: found by its CA certificate |
+| `restoreTests.autoRegisterCluster` | `""` | the Kasten cluster's name in IssAssist, to choose when several registered clusters have exactly this cluster's CA (it must have it too); empty: the one that has it |
 
 On, the chart adds — and only then; off renders byte-identical to before (checked by
 `scripts/check_restore_test_autoregister_render.sh`, and by hand for the default, staging-like,

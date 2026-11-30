@@ -601,17 +601,19 @@ kastenConnector:
     # mounted read-only (0440, the API pod's fsGroup 1000 unless
     # aiAnalysis.providers.local.clientTls sets another) into the API pod, and at every
     # start the API stores it, encrypted, for the Kasten cluster that is this cluster:
-    # the one named in autoRegisterCluster, or else the ONE registered Kasten cluster
-    # whose CA certificate is this cluster's (the ca.crt of the connector's token
-    # Secret, as the comment above the connector says). It runs the same checks as a
-    # key pasted in the Web UI and also checks the token is this ServiceAccount's.
+    # the registered Kasten cluster whose CA certificate is EXACTLY this cluster's (the
+    # ca.crt of the connector's token Secret, as the comment above the connector says),
+    # and the token only goes to a server that proves it holds this cluster's CA. It
+    # runs the same checks as a key pasted in the Web UI and also checks the token is
+    # this ServiceAccount's.
     # A key pasted in the Web UI always wins; remove it there and this one is used.
     # The allow-list of applications stays a separate, manual step in IssAssist.
     # A Kasten cluster that is NOT this one: install restore-test-account/ there (the
     # account only) and paste its token in the Web UI.
     autoRegister: false
-    # The Kasten cluster's name in IssAssist (Settings -> IssProtect for DevOps). Empty:
-    # found by its CA certificate; none or several found registers nothing (API log).
+    # The Kasten cluster's name in IssAssist (Settings -> IssProtect for DevOps), only to
+    # choose when SEVERAL registered clusters have this cluster's CA; it must have it too.
+    # Empty: the one that has it; none or several found registers nothing (API log).
     autoRegisterCluster: ""
     # The probe + YARA scanner image (issassist-api docker/restore-scanner), by digest:
     # ghcr.io/isstech/issassist-restore-scanner@sha256:... Empty: no run starts.

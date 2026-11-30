@@ -16,7 +16,9 @@ date: 2026/11/30
   the restore-test token Secret is mounted read-only into the API pod (mode 0440, the pod
   gets `fsGroup: 1000`, or the LLM client key's fsGroup when that is mounted too) and the
   API registers it for the Kasten cluster that is this cluster at every start. **A key pasted
-  in the Web UI always wins.** **If the API log says no cluster or more than one matched, set
+  in the Web UI always wins.** **The Kasten cluster must be registered in IssAssist with exactly this cluster's CA
+  certificate (the `ca.crt` of the connector's token Secret); if the API log says none
+  matched, correct it or paste the key in the Web UI; if several matched, set
   `autoRegisterCluster` to the cluster's name as shown in IssAssist.** The application
   allow-list is still filled in by a person. An OpenShift SCC that refuses a fixed fsGroup
   will refuse the API pod with `autoRegister` on.
