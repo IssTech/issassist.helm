@@ -1,0 +1,186 @@
+<title>Restore-test key setup</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+:root{--bg:#f4f5f7;--panel:#fff;--fg:#1c2430;--muted:#5b6675;--line:#dde1e7;--accent:#1f6feb;--accent-soft:#e7f0ff;--ok:#1a7f37;--ok-soft:#e6f4ea;--bad:#c62828;--bad-soft:#fdecea;--warn:#9a6700;--warn-soft:#fff6db;--code:#f0f2f5;--note:#fffbe6;--note-line:#e6c84f}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10141a;--panel:#181e26;--fg:#e6eaf0;--muted:#98a3b3;--line:#2a323d;--accent:#5b9dff;--accent-soft:#1b2a44;--ok:#4cc26b;--ok-soft:#14301d;--bad:#ff6b6b;--bad-soft:#3a1a1a;--warn:#e3b341;--warn-soft:#33290f;--code:#222a34;--note:#2a2614;--note-line:#7a6a24;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#10141a;--panel:#181e26;--fg:#e6eaf0;--muted:#98a3b3;--line:#2a323d;--accent:#5b9dff;--accent-soft:#1b2a44;--ok:#4cc26b;--ok-soft:#14301d;--bad:#ff6b6b;--bad-soft:#3a1a1a;--warn:#e3b341;--warn-soft:#33290f;--code:#222a34;--note:#2a2614;--note-line:#7a6a24;color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:14px/1.55 Inter,system-ui,sans-serif;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:24px 48px}
+main{max-width:980px;margin:0 auto}
+h1{font-size:1.5rem;margin:0 0 4px;text-wrap:balance}
+h2{font-size:1.1rem;margin:36px 0 10px;text-wrap:balance}
+h3{font-size:.95rem;margin:0 0 8px}
+p{margin:0 0 10px;max-width:72ch}
+.sub{color:var(--muted)}
+.tag{display:inline-block;font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;background:var(--accent-soft);color:var(--accent);padding:2px 8px;border-radius:99px;font-weight:600}
+.note{background:var(--note);border-left:3px solid var(--note-line);padding:10px 14px;border-radius:6px;margin:12px 0;max-width:80ch}
+.screen{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:12px 0}
+.bar{display:flex;gap:8px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);color:var(--muted);font-size:.8rem}
+.dots i{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--line);margin-right:4px}
+.pad{padding:18px}
+.alert{border-radius:8px;padding:12px 14px;margin:0 0 12px;display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.alert.err{background:var(--bad-soft);color:var(--fg);border:1px solid var(--bad)}
+.alert.ok{background:var(--ok-soft);border:1px solid var(--ok)}
+.alert .grow{flex:1 1 320px;min-width:0}
+.btn{font:inherit;font-size:.85rem;border:1px solid var(--line);background:var(--panel);color:var(--fg);padding:6px 12px;border-radius:6px;cursor:pointer}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.ghost{background:transparent}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+code,.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:.82rem}
+code{background:var(--code);padding:1px 5px;border-radius:4px}
+pre{background:var(--code);padding:10px 12px;border-radius:6px;overflow-x:auto;margin:6px 0 4px;position:relative}
+pre code{background:none;padding:0}
+.copy{position:absolute;top:6px;right:6px;font-size:.72rem;padding:2px 8px}
+.modal{max-width:640px;margin:0 auto;border:1px solid var(--line);border-radius:10px;background:var(--panel);box-shadow:0 8px 30px rgba(0,0,0,.12)}
+.modal header{padding:14px 18px;border-bottom:1px solid var(--line)}
+.modal .body{padding:14px 18px}
+.modal footer{padding:12px 18px;border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:0 0 12px;flex-wrap:wrap}
+.tabs button{font:inherit;background:none;border:0;border-bottom:2px solid transparent;padding:8px 10px;color:var(--muted);cursor:pointer}
+.tabs button[aria-selected="true"]{color:var(--fg);border-color:var(--accent);font-weight:600}
+ol.steps{padding-left:20px;margin:0}
+ol.steps li{margin:0 0 12px}
+label{display:block;font-size:.8rem;font-weight:600;margin:10px 0 4px}
+input{width:100%;font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--fg)}
+.hint{font-size:.78rem;color:var(--muted);margin-top:4px}
+table{border-collapse:collapse;width:100%}
+td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);font-size:.85rem;vertical-align:top}
+.st{font-weight:600;white-space:nowrap}
+.st.y{color:var(--ok)} .st.n{color:var(--bad)} .st.q{color:var(--warn)}
+.tw{overflow-x:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.grid>*{min-width:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.dec td:first-child{font-weight:600;white-space:nowrap}
+.rec{color:var(--ok);font-weight:600}
+</style>
+
+<main>
+<span class="tag">Mockup · 2026/11/30 · IssAssist 2.0 Kasten</span>
+<h1>Restore-test key: set up from Helm or from the Web UI</h1>
+<p class="sub">The owner hit <em>"Restore tests are not enabled on this cluster…"</em> on staging. The key already exists there (the chart created ServiceAccount <code>issassist-restore-test</code> and Secret <code>issassist-restore-test-token</code> in <code>issassist-staging</code>); only the registration in IssAssist is missing, and nothing on the page says how to do it.</p>
+
+<div class="note"><strong>Idag (oberoende av mockupen):</strong> registreringen finns redan i GUI:t: <em>Restore tests → Register restore-test key</em>. Knappen syns bara för den som har <code>kasten:read</code> + <code>kasten:edit</code> + <code>kasten:restore_test:edit</code>. Token hämtas med kommandot i steg 2 nedan.</div>
+
+<h2>1 · The page when the key is missing</h2>
+<p class="sub">Today: one red sentence pointing at values.yaml. Proposed: say what is missing, and give the two ways forward.</p>
+<div class="screen"><div class="bar"><span class="dots"><i></i><i></i><i></i></span>staging.int.isstech.io / kasten / restore-tests</div>
+<div class="pad">
+  <div class="alert err">
+    <div class="grow">
+      <strong>Restore tests are not set up on cluster “issassist-staging”.</strong><br>
+      IssAssist has no restore-test key for this cluster yet. The key is a separate, narrow ServiceAccount token — never the read-only connector's.
+    </div>
+    <div class="row">
+      <button class="btn pri" onclick="openTab('helm')">How to set it up</button>
+      <button class="btn" onclick="openTab('paste')">Register key</button>
+    </div>
+  </div>
+  <p class="hint">Shown with <code>kasten:read</code>. Without <code>kasten:edit</code> + <code>kasten:restore_test:edit</code> the buttons are replaced by: “A Kasten administrator with Kasten edit and restore-test edit rights can set this up.”</p>
+</div></div>
+
+<h2>2 · The setup dialog</h2>
+<p class="sub">Three tabs. Step-by-step, with commands to copy. The token itself is never shown again after saving, and never in a URL.</p>
+
+<div class="modal" id="dlg">
+<header><h3 style="margin:0">Set up restore tests on “issassist-staging”</h3></header>
+<div class="body">
+  <div class="tabs" role="tablist">
+    <button role="tab" id="t-helm" aria-selected="true" onclick="tab('helm')">This cluster (Helm)</button>
+    <button role="tab" id="t-other" aria-selected="false" onclick="tab('other')">Another Kasten cluster</button>
+    <button role="tab" id="t-paste" aria-selected="false" onclick="tab('paste')">Paste key</button>
+  </div>
+
+  <section id="p-helm">
+    <p>Kasten runs in the same cluster as IssAssist. The chart creates the account and registers it by itself.</p>
+    <ol class="steps">
+      <li>Create the namespace restore tests run in (teardown empties it after every run — use it for nothing else):
+<pre><code>kubectl create namespace issassist-restore-test</code><button class="btn copy">Copy</button></pre>
+        <span class="hint">Or set <code>createNamespace: true</code> below.</span></li>
+      <li>Add to the installation's values and upgrade:
+<pre><code>kastenConnector:
+  restoreTests:
+    enabled: true
+    namespace: issassist-restore-test
+    autoRegister: true          # new: register the key in IssAssist
+    image: ghcr.io/isstech/issassist-restore-scanner@sha256:…</code><button class="btn copy">Copy</button></pre></li>
+      <li>After the upgrade this page shows <strong>Key registered by Helm</strong> and the rights check below. Nothing to paste.</li>
+    </ol>
+  </section>
+
+  <section id="p-other" hidden>
+    <p>Kasten runs in a different cluster than IssAssist. Create the account there, then paste its token here.</p>
+    <ol class="steps">
+      <li>On the Kasten cluster, install only the restore-test account from the IssAssist chart:
+<pre><code>helm upgrade --install issassist-rt oci://ghcr.io/isstech/charts/issassist \
+  -n issassist --create-namespace \
+  --set kastenConnector.restoreTests.enabled=true \
+  --set kastenConnector.restoreTests.createNamespace=true \
+  --set kastenConnector.restoreTests.accountOnly=true</code><button class="btn copy">Copy</button></pre></li>
+      <li>Read the token (it stays on your screen, IssAssist never sees this command):
+<pre><code>kubectl -n issassist get secret issassist-restore-test-token \
+  -o jsonpath='{.data.token}' | base64 -d</code><button class="btn copy">Copy</button></pre></li>
+      <li>Paste it under <strong>Paste key</strong>.</li>
+    </ol>
+  </section>
+
+  <section id="p-paste" hidden>
+    <label for="tok">Token of <code>issassist-restore-test</code></label>
+    <input id="tok" type="password" value="••••••••••••••••••••••••••••••" autocomplete="new-password">
+    <p class="hint">Not the read-only connector's token. A wider token (cluster-admin) is refused. Stored encrypted; never shown again.</p>
+    <label for="ns">Restore-test namespace</label>
+    <input id="ns" value="issassist-restore-test">
+    <p class="hint">Must carry <code>issassist.io/restore-test=true</code> and Pod Security <code>baseline</code>. Teardown empties it.</p>
+    <div class="row" style="margin-top:10px"><button class="btn" onclick="document.getElementById('chk').hidden=false">Check rights</button></div>
+  </section>
+
+  <div id="chk" hidden style="margin-top:14px">
+    <h3>Rights check (against demo-app)</h3>
+    <div class="tw"><table>
+      <tr><th>Check</th><th>Result</th></tr>
+      <tr><td>list restore points in demo-app</td><td class="st y">✓ yes</td></tr>
+      <tr><td>create RestoreActions in the restore-test namespace</td><td class="st y">✓ yes</td></tr>
+      <tr><td>read RestoreActions in the restore-test namespace</td><td class="st y">✓ yes</td></tr>
+      <tr><td>create pods in the restore-test namespace</td><td class="st y">✓ yes</td></tr>
+      <tr><td>read pod logs in the restore-test namespace</td><td class="st y">✓ yes</td></tr>
+      <tr><td>scale workloads in the restore-test namespace</td><td class="st y">✓ yes</td></tr>
+      <tr><td>empty the restore-test namespace</td><td class="st y">✓ yes</td></tr>
+      <tr><td>namespace labelled and deny-all in place</td><td class="st y">✓ yes</td></tr>
+      <tr><td>no wider rights than needed (not cluster-admin)</td><td class="st y">✓ yes</td></tr>
+      <tr><td><strong>demo-app</strong> on the cluster's allow-list</td><td class="st n">✗ no — <a href="#" onclick="return false">add it</a></td></tr>
+    </table></div>
+    <p class="hint">The names are fixed; the cluster's own error text is never shown (unchanged security rule). Today the same checks run silently and only the one sentence is shown.</p>
+  </div>
+</div>
+<footer><button class="btn ghost">Cancel</button><button class="btn pri">Save key</button></footer>
+</div>
+
+<h2>3 · Helm registers the key itself (<code>autoRegister</code>)</h2>
+<div class="grid">
+  <div class="card"><h3>How it works</h3>
+    <p>With <code>autoRegister: true</code> the chart mounts the token Secret read-only into the API pod (0440, like the LLM client key). On start the API stores it encrypted for the Kasten cluster that <em>is this cluster</em> (the in-cluster connector), runs the same rights check as the dialog, and records <em>registered by Helm</em>.</p>
+    <p>A key pasted in the Web UI still wins until it is removed there; the page says which one is in use.</p></div>
+  <div class="card"><h3>What does not change</h3>
+    <p>Same narrow account, same checks: a wider token is refused, the restore-test namespace must be labelled with deny-all, the allow-list still starts empty. The token is never logged and never returned by the API.</p>
+    <p>Only for this cluster. A remote Kasten cluster always goes through the dialog.</p></div>
+</div>
+
+<h2>4 · Decisions</h2>
+<div class="tw"><table class="dec">
+<tr><th>#</th><th>Question</th><th>Recommendation</th></tr>
+<tr><td>R1</td><td>Add <code>autoRegister</code> in Helm for the cluster IssAssist runs in?</td><td class="rec">Yes, default off (on for staging)</td></tr>
+<tr><td>R2</td><td>Setup dialog with three tabs and commands to copy?</td><td class="rec">Yes</td></tr>
+<tr><td>R3</td><td>Show the rights check as a list (fixed names) instead of one sentence?</td><td class="rec">Yes — the API already computes it</td></tr>
+<tr><td>R4</td><td><code>accountOnly</code> mode of the chart for a remote Kasten cluster?</td><td class="rec">Yes, after the demo (not needed 12/04)</td></tr>
+<tr><td>R5</td><td>Allow-list stays a separate, explicit step (demo-app* added by a person)?</td><td class="rec">Yes — safety, unchanged</td></tr>
+</table></div>
+<p class="sub" style="margin-top:12px">For Friday's demo nothing here is needed: registering via the existing dialog works today. R1–R3 can be ready before the rehearsal on Wed 12/02 if approved today.</p>
+</main>
+
+<script>
+function tab(k){for(const t of ['helm','other','paste']){document.getElementById('p-'+t).hidden=t!==k;document.getElementById('t-'+t).setAttribute('aria-selected',t===k)}}
+function openTab(k){tab(k);document.getElementById('dlg').scrollIntoView({behavior:'smooth'})}
+document.querySelectorAll('.copy').forEach(b=>b.addEventListener('click',()=>{const t=b.parentElement.querySelector('code').innerText;try{navigator.clipboard.writeText(t).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1200)}).catch(()=>{})}catch(e){}}));
+</script>

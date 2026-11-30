@@ -13,6 +13,7 @@ kastenConnector:
   restoreTests:
     enabled: true
     createNamespace: true
+    autoRegister: true
     image: ghcr.io/isstech/issassist-restore-scanner@sha256:0000000000000000000000000000000000000000000000000000000000000009
   yara:
     enabled: true

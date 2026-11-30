@@ -3,8 +3,10 @@
 #
 #   1. helm dependency build  - Chart.lock matches Chart.yaml and the vendored subcharts
 #                               under charts/ are the ones it names (nothing downloaded)
-#   2. helm lint --strict     - with the defaults and with each render set in ci/
-#   3. helm template          - the same three sets, kept as files for step 5
+#   2. helm lint --strict     - with the defaults and with each render set in ci/, and
+#                               the account-only chart restore-test-account/
+#   3. helm template          - the same three sets and restore-test-account/, kept as
+#                               files for step 5
 #   4. scripts/check_*_render.sh and check_readonly_role.sh (render part only)
 #   5. kubeconform --strict   - every rendered object against the Kubernetes API
 #                               schemas of the oldest and newest version we support
@@ -101,6 +103,9 @@ jobs:
             echo "--- with $f"
             helm lint --strict . -f "$f" --set-string "$until"
           done
+          # The account-only chart for another Kasten cluster (restore-test-account/, R4).
+          echo "--- restore-test-account"
+          helm lint --strict restore-test-account
 
       - name: helm template
         run: |
@@ -112,6 +117,9 @@ jobs:
             name=$(basename "$f" -values.yaml)
             helm template issassist . --namespace issassist -f "$f" --set-string "$until" > "$out/$name.yaml"
           done
+          # Validated by kubeconform below like the main chart's sets.
+          helm template issassist-rt restore-test-account --namespace issassist \
+            --set kastenConnector.restoreTests.createNamespace=true > "$out/restore-test-account.yaml"
           {
             echo "### Rendered with helm ${{ matrix.helm }}"
             echo "| set | objects | sha256 |"
