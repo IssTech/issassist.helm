@@ -189,3 +189,44 @@ where the restore tests' ClusterRole is not wanted. Called with the root context
 true
 {{- end -}}
 {{- end }}
+
+{{/*
+The Kasten restore-test key the API registers itself (kastenConnector.restoreTests.
+autoRegister, mockup 2026-11-30-restore-test-key-setup, R1), as JSON. Empty map when off:
+only an explicit true, and only with restoreTests.enabled (the ServiceAccount and its
+token Secret exist only then). On: {"secretName": the token Secret templates/kasten/
+restore-tests.yaml makes, "identity": who that token is, "cluster": autoRegisterCluster}.
+The ServiceAccount name is defaulted exactly as in restore-tests.yaml, so the two cannot
+name different Secrets. Read through `default dict` for --reuse-values from older releases.
+*/}}
+{{- define "issassist.restoreTestAutoRegister" -}}
+{{- $rt := ((.Values.kastenConnector | default dict).restoreTests | default dict) -}}
+{{- $out := dict -}}
+{{- if and (kindIs "map" $rt) (eq (toString $rt.enabled) "true") (eq (toString $rt.autoRegister) "true") -}}
+{{- $sa := $rt.serviceAccountName | default "issassist-restore-test" | toString -}}
+{{- $cluster := trim (toString ($rt.autoRegisterCluster | default "")) -}}
+{{- if gt (len $cluster) 255 -}}
+{{- fail "kastenConnector.restoreTests.autoRegisterCluster: the cluster's name in IssAssist, at most 255 characters" -}}
+{{- end -}}
+{{- $out = dict "secretName" (printf "%s-token" $sa)
+      "identity" (printf "system:serviceaccount:%s:%s" .Release.Namespace $sa)
+      "cluster" $cluster -}}
+{{- end -}}
+{{- $out | toJson -}}
+{{- end }}
+
+{{/*
+The API pod's fsGroup, or "" for none (as before 2026/11/27). Set while a key is mounted
+0440 into the pod, so the API's group can read it and no other uid can: the LLM client
+key (aiAnalysis.providers.local.clientTls, its own fsGroup) or the restore-test token
+(autoRegister, the image's `issassist` group 1000, or the LLM's when both are on).
+*/}}
+{{- define "issassist.apiFsGroup" -}}
+{{- $llmTls := include "issassist.llmClientTls" . | fromJson -}}
+{{- $rtAuto := include "issassist.restoreTestAutoRegister" . | fromJson -}}
+{{- if $llmTls.secretName -}}
+{{- $llmTls.fsGroup -}}
+{{- else if $rtAuto.secretName -}}
+1000
+{{- end -}}
+{{- end }}

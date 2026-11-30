@@ -48,15 +48,23 @@ ServiceAccount tokens, whatever their labels (a label can come back with a resto
 object, so it is not trusted). The `issassist.io/restore-test-guard` label on the
 objects below is informational.
 
-Installed on every cluster that runs restore tests, like the connector:
+Installed on every cluster that runs restore tests, like the connector. In the cluster
+IssAssist runs in, by this chart (`kastenConnector.restoreTests.enabled: true`; with
+`autoRegister: true` the API also registers the key by itself). On any other Kasten
+cluster, by the account-only chart `restore-test-account/` in this repository, which
+renders this file and nothing else (2026/11/30, R4):
 
-    kubectl create namespace issassist-restore-test   # unless createNamespace: true
+    helm upgrade --install issassist-rt ./issassist.helm/restore-test-account \
+      -n issassist --create-namespace \
+      --set kastenConnector.restoreTests.createNamespace=true
+
+restore-test-account/templates/restore-tests.yaml is a byte-identical copy of this file;
+scripts/check_restore_test_account_render.sh fails the chart CI when they differ. Edit
+both together. Without createNamespace, create and label the namespace first:
+
+    kubectl create namespace issassist-restore-test
     kubectl label namespace issassist-restore-test \
       issassist.io/restore-test=true pod-security.kubernetes.io/enforce=baseline
-    helm template issassist . \
-      --set kastenConnector.restoreTests.enabled=true \
-      -s templates/kasten/restore-tests.yaml \
-      | kubectl --context <cluster> apply -f -
 
 Exclude the restore-test namespace from every Kasten policy (a policy selecting all
 namespaces would otherwise back up the copies).

@@ -1,0 +1,28 @@
+# The IssAssist restore-test account for ANOTHER Kasten cluster (mockup
+# 2026-11-30-restore-test-key-setup, R4). Install it on that cluster, read the token,
+# and paste it in IssAssist: Kasten -> Restore tests -> Set up -> Another Kasten cluster.
+#
+#   helm upgrade --install issassist-rt ./issassist.helm/restore-test-account \
+#     -n issassist --create-namespace \
+#     --set kastenConnector.restoreTests.createNamespace=true
+#   kubectl -n issassist get secret issassist-restore-test-token \
+#     -o jsonpath='{.data.token}' | base64 -d
+#
+# The keys are the main chart's, under the same names, so a values file written for one
+# works for the other; only these are read. See ../values.yaml for what each grants.
+kastenConnector:
+  restoreTests:
+    # This chart's only purpose: on. Only an explicit true renders anything.
+    enabled: true
+    # Teardown EMPTIES this namespace: never point it at one with anything else in it.
+    # default, kube-*, kasten-io and the release namespace are refused.
+    namespace: issassist-restore-test
+    # true: the chart creates the namespace, labelled issassist.io/restore-test=true and
+    # pod-security.kubernetes.io/enforce=baseline. false: create and label it yourself.
+    createNamespace: false
+    serviceAccountName: issassist-restore-test
+    quota:
+      cpu: "4"
+      memory: 8Gi
+      storage: 200Gi
+      pods: "20"

@@ -25,3 +25,6 @@ _dev/
 # CI only: render sets and workflows are not part of the chart (IA-0046)
 ci/
 .github/
+# The account-only chart for other Kasten clusters is a chart of its own, not a file
+# of this one (2026/11/30, R4).
+restore-test-account/

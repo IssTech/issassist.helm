@@ -16,6 +16,9 @@ Restore tests (IA-0050 #539, IA-0051 #540): `kastenConnector.restoreTests.*` and
 IA_KASTEN_RT_KASTEN_NAMESPACE is K10's namespace again (`restoreTests.kastenNamespace`,
 else `podLogs.namespace`): the API checks there that the restore-test key can NOT
 create TransformSets, which Kasten 9 requires before it applies any transform.
+
+`restoreTests.autoRegister` (2026/11/30) adds IA_KASTEN_RT_AUTO_* only when it is an
+explicit true and restore tests are on; otherwise this ConfigMap renders as before.
 */}}
 {{- if .Values.api.enabled }}
 {{- $kc := .Values.kastenConnector | default dict }}
@@ -45,4 +48,15 @@ data:
   IA_KASTEN_RT_KASTEN_NAMESPACE: {{ $k10 | quote }}
   IA_KASTEN_YARA_ENABLED: {{ eq (toString $yara.enabled) "true" | ternary "true" "false" | quote }}
   IA_KASTEN_YARA_MAX_FILE_MIB: {{ $yara.maxFileSizeMiB | default 256 | toString | quote }}
+  {{- $rtAuto := include "issassist.restoreTestAutoRegister" . | fromJson }}
+  {{- if $rtAuto.secretName }}
+  # autoRegister: the API registers the mounted restore-test key for the Kasten cluster
+  # that is this cluster (the named one, or the one whose CA is this cluster's). Paths
+  # only; the files are the read-only mount in templates/issassist/api/deployment.yaml.
+  IA_KASTEN_RT_AUTO_REGISTER: "true"
+  IA_KASTEN_RT_AUTO_TOKEN_FILE: "/etc/issassist-restore-test-key/token"
+  IA_KASTEN_RT_AUTO_CA_FILE: "/etc/issassist-restore-test-key/ca.crt"
+  IA_KASTEN_RT_AUTO_IDENTITY: {{ $rtAuto.identity | quote }}
+  IA_KASTEN_RT_AUTO_CLUSTER: {{ $rtAuto.cluster | quote }}
+  {{- end }}
 {{- end }}

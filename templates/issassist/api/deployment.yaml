@@ -1,5 +1,7 @@
 {{ if .Values.api.enabled }}
 {{- $llmTls := include "issassist.llmClientTls" . | fromJson }}
+{{- $rtAuto := include "issassist.restoreTestAutoRegister" . | fromJson }}
+{{- $fsGroup := include "issassist.apiFsGroup" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -18,19 +20,35 @@ spec:
         checksum/ai-analysis: {{ include (print $.Template.BasePath "/issassist/api/ai-analysis-configmap.yaml") . | sha256sum }}
         # Restart on a change to api.avepoint.allowedHosts: env is read once, at start.
         checksum/avepoint: {{ include (print $.Template.BasePath "/issassist/api/avepoint-configmap.yaml") . | sha256sum }}
+        {{- if $rtAuto.secretName }}
+        # Restart on a change to restoreTests.autoRegisterCluster or the ServiceAccount:
+        # the key is registered at start. Only with autoRegister on, so an installation
+        # without it renders as before.
+        checksum/kasten-rt-auto-register: {{ $rtAuto | toJson | sha256sum }}
+        {{- end }}
       labels:
        app.kubernetes.io/name: api
     spec:
       serviceAccountName: api
       dnsPolicy: ClusterFirst
       restartPolicy: Always
+      {{- /* The same group, and the same reason, for the restore-test token
+             (restore-test-key below, kastenConnector.restoreTests.autoRegister, 2026/11/30):
+             issassist.apiFsGroup. The LLM comment below is kept word for word so
+             an installation with only clientTls renders exactly as before. */}}
+      {{- if $fsGroup }}
       {{- if $llmTls.secretName }}
       # The LLM client key (llm-client-tls below) is mounted 0440 and owned by this
       # group, which Kubernetes adds to the container's groups: the API reads it, any
       # other uid cannot (2026/11/27). Only with clientTls set, so an installation
       # without it renders as before (an OpenShift SCC may refuse a fixed fsGroup).
+      {{- else }}
+      # The restore-test token (restore-test-key below, autoRegister) is mounted 0440 and
+      # owned by this group, which Kubernetes adds to the container's groups: the API
+      # reads it, any other uid cannot. Only with autoRegister on.
+      {{- end }}
       securityContext:
-        fsGroup: {{ $llmTls.fsGroup }}
+        fsGroup: {{ $fsGroup }}
       {{- end }}
       imagePullSecrets:
         - name: {{ include "issassist.imagePullSecretName" . }}
@@ -313,6 +331,14 @@ spec:
               mountPath: "/etc/issassist-llm-client"
               readOnly: true
             {{- end }}
+            {{- if $rtAuto.secretName }}
+            # The restore-test ServiceAccount's token and its cluster's CA
+            # (kastenConnector.restoreTests.autoRegister). The paths reach the API through
+            # the issassist-kasten ConfigMap; the API registers the key for this cluster.
+            - name: restore-test-key
+              mountPath: "/etc/issassist-restore-test-key"
+              readOnly: true
+            {{- end }}
       volumes:
         - name: api-config
           configMap:
@@ -358,5 +384,20 @@ spec:
                   items:
                     - key: {{ $llmTls.caKey | quote }}
                       path: ca.crt
+        {{- end }}
+        {{- if $rtAuto.secretName }}
+        # Only `token` and `ca.crt`, never the Secret's `namespace` key or anything added
+        # later. 0440 with the pod's fsGroup above: root and that group only. Not
+        # optional: the pod waits for the token controller to fill the Secret rather than
+        # starting without the key.
+        - name: restore-test-key
+          secret:
+            secretName: {{ $rtAuto.secretName | quote }}
+            defaultMode: 0440
+            items:
+              - key: token
+                path: token
+              - key: ca.crt
+                path: ca.crt
         {{- end }}
 {{ end }}
