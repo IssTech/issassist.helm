@@ -1,11 +1,11 @@
 # issassist.helm — agent rulebook (the product assembly point)
-Helm 3 chart (`Chart.yaml` `apiVersion: v2`, `version: 1.2.0`) that deploys the whole
+Helm 3 chart (`Chart.yaml` `apiVersion: v2`, `version: 1.5.0`) that deploys the whole
 stack. Style: [`../CLAUDE.md`](../CLAUDE.md) (Helm section).
 
 ## This chart IS the product
 The chart pins the 3 product image tags in `values.yaml`: `api.image` (issassist-api),
 `webGUI.image` (issassist-webgui), `tsmAgent.image` (issassist-tsm-agent) — currently all
-`ghcr.io/isstech/issassist-*:1.3`. It also bundles supporting images (postgres:17 x2,
+`ghcr.io/isstech/issassist-*:1.5.0` on `review`. It also bundles supporting images (postgres:17 x2,
 kubernetes-secret-generator, the `superset` subchart). There is **no `releases/` folder**
 in this repo today — if you need a BOM/version-tracking record, that mechanism does not
 exist yet and would need to be built, not assumed.
@@ -13,8 +13,10 @@ exist yet and would need to be built, not assumed.
 ## Module conditional pattern (actual, not `.Values.modules.*`)
 There is no `modules:` key in `values.yaml` and no `{{- if .Values.modules.<name>.enabled }}`
 pattern anywhere in `templates/` — do not use that pattern from memory. Gating is
-per-component under real top-level keys: `global`, `api`, `webGUI`, `tsmAgent`, `pgAdmin`,
-`clusterScoped`, `imageCredentials`, `kubernetes-secret-generator`, `superset`. Example:
+per-component under real top-level keys. `values.yaml` has exactly these 13, in file order:
+`global`, `aiAnalysis`, `logging`, `support`, `api`, `webGUI`, `tsmAgent`, `pgAdmin`,
+`clusterScoped`, `kastenConnector`, `imageCredentials`, `kubernetes-secret-generator`,
+`superset` (check with `grep -nE '^[A-Za-z_-]+:' values.yaml`). Example:
 `{{ if .Values.tsmAgent.enabled }}` in `templates/issassist/tsm-agent/deployment.yaml`.
 Disabling `tsmAgent.enabled` removes its Deployment plus its dependent Postgres/Valkey
 resources (`templates/dependencies/tsm-agent-postgres/`, `templates/dependencies/tsm-agent-valkey/`).
@@ -22,12 +24,15 @@ resources (`templates/dependencies/tsm-agent-postgres/`, `templates/dependencies
 The `superset` subchart uses `condition: superset.enabled` in `Chart.yaml` — follow that
 pattern for any new conditional Helm dependency.
 
-**Kasten and AvePoint have no chart-level toggle.** issassist-api has `kasten/` and
-`avepoint/` integration packages (see `../issassist-api/CLAUDE.md`), but nothing in this
-chart's `values.yaml` or `templates/` references either name — those integrations are
-enabled today via issassist-api's own config/env vars, not via a Helm value. If you wire a
-Helm-level enable/disable switch for them, follow the Kubernetes-first design rule in the
-root `CLAUDE.md` (values.yaml key → ConfigMap → env var, never a hardcoded URL).
+**Kasten has chart-level toggles; AvePoint has none.** `kastenConnector.enabled` (default
+`false`) gates the read-only connector in `templates/kasten/connector.yaml`;
+`kastenConnector.inventory`, `.podLogs.enabled`, `.restoreTests.enabled` and `.yara.*` are
+separate opt-ins, and `templates/issassist/api/kasten-configmap.yaml` carries them to the
+API as `IA_KASTEN_*` env vars. AvePoint has no enable switch — that integration is enabled
+via issassist-api's own config (the chart only creates its read-only `avepoint` login and
+the `avepointRunCheck` job under `api`). If you add a Helm-level switch, follow the
+Kubernetes-first design rule in the root `CLAUDE.md` (values.yaml key → ConfigMap → env
+var, never a hardcoded URL).
 
 ## Registry credentials
 
@@ -67,6 +72,10 @@ never hardcode secrets in templates. Use `secretKeyRef` (used throughout
 not plain env values.
 
 ## Other values worth knowing
+- `aiAnalysis` — AI log analysis: cost caps (`maxDailyCapEur`), `maxConcurrent`,
+  `debugWizard`, `providers`, `training`, `metering`.
+- `logging` — pod log `level`/`format` and what the Logs page keeps (`keepDays`, `storeFrom`).
+- `support.send` — `false` means the installation can never send logs to IssTech (Dark Sites).
 - `imageCredentials` — GHCR pull secret config; required per the root README install flow.
 - `charts/` — vendored subcharts (`kubernetes-secret-generator`, `superset`).
 
