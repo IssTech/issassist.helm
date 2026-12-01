@@ -16,6 +16,10 @@ expect "inventory true grants pods"                   'resources: \["pods"\]' --
 expect "and workloads"                                'resources: \["deployments", "statefulsets", "daemonsets"\]' -- "${inv[@]}"
 expect "and Kanister blueprints"                      'resources: \["blueprints"\]' -- "${inv[@]}"
 expect "and blueprint bindings"                       'resources: \["blueprintbindings"\]' -- "${inv[@]}"
+# IA-0069: the failure analysis lists Services; only with the inventory, list only.
+expect "inventory true lists services"                'resources: \["services"\]' -- "${inv[@]}"
+expect_not "no services rule by default"              'resources: \["services"\]' --
+expect_not "never services/proxy or endpoints"        'services/proxy|"endpoints"' -- "${inv[@]}"
 expect "CRDs are list only"                           'resources: \["customresourcedefinitions"\]' -- "${inv[@]}"
 expect_not "never secrets"                            'secrets' -- "${inv[@]}"
 expect_not "never configmaps"                         'configmaps' -- "${inv[@]}"

@@ -185,6 +185,12 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["list"]
+  # Services (IA-0069, isstech-issues#576): the Kasten failure analysis tells the
+  # IssAssist LLM which Service a failed hook named and whether any ready pod backs
+  # it. `list` only; a Service holds a selector and ports, never a credential.
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["list"]
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets", "daemonsets"]
     verbs: ["list"]
