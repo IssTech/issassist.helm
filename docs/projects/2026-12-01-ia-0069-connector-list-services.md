@@ -100,4 +100,4 @@ Merge commit into `review`:
 
 - [issassist.helm#49](https://github.com/IssTech/issassist.helm/pull/49) — connector may list Services for the failure analysis — merged 2026/12/01
 - [issassist-api#209](https://github.com/IssTech/issassist-api/pull/209) — the API side — merged 2026/12/01
-- This close-out: docs PR into `review` (see below)
+- [issassist.helm#53](https://github.com/IssTech/issassist.helm/pull/53) — this close-out (docs only) — into `review`
