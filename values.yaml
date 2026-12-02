@@ -285,6 +285,22 @@ api:
   # Setting it also trusts X-Forwarded-Proto, so re-test SSO/SAML sign-in afterwards.
   forwardedAllowIps: ""
 
+  # Saving the public API URL (Settings > Configuration > General) makes the API call
+  # itself at that URL, with certificate verification always on, to prove the URL points
+  # to this installation (IA-0007 #372). When the URL's certificate is not signed by a
+  # public CA -- an internal CA, or the chart's own self-signed ingress certificate --
+  # name a Secret holding that CA's certificate (PEM). It is mounted read-only into the
+  # API pod; nothing is written to the image. Empty: public CAs only, and saving such a
+  # URL is refused with a message naming this key. A Secret that does not exist does not
+  # stop the API; saving the URL then says the bundle cannot be read.
+  #   kubectl create secret generic issassist-internal-ca --from-file=ca.crt=./ca.pem
+  # With global.ingress.tls.issuerType "disabled", the chart's own self-signed ingress
+  # certificate: name "self-signed-ingress-cert", key "ca.crt".
+  publicUrlCheck:
+    caBundleSecret:
+      name: ""          # e.g. "issassist-internal-ca"
+      key: "ca.crt"
+
   # IssProtect for DevOps (Kasten), IssAssist 2.0 behind Preview `kasten-blueprints`
   # (IA-0032/IA-0033). IssTech's tested Kanister Blueprint library ships inside the API
   # image, so an air-gapped Dark Site has it with no network. `url` names a newer copy
