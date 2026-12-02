@@ -8,4 +8,4 @@ date: 2026/12/01
 - **Where it is:** the connector's ClusterRole (`templates/kasten/connector.yaml`), only when `kastenConnector.inventory: true`. `list` only — no `get`, no `services/proxy`, no Endpoints, nothing written. A Service holds a selector and ports, never a credential.
 - **What changed for you:** one more read-only rule on clusters that already run the workload inventory. Without it the analysis still runs and says the Services were not available.
 - **What you must do:** **re-apply the connector on every monitored cluster** that has the inventory on (the same step as when the inventory was switched on). On a cluster where Kasten runs beside IssAssist, the Helm upgrade does it.
-- **Where the detail is:** issassist-api `docs/projects/2026-12-01-ia-0069-kasten-ai-analysis.md` (isstech-issues#576).
+- **Where the detail is:** [docs/projects/2026-12-01-ia-0069-connector-list-services.md](../docs/projects/2026-12-01-ia-0069-connector-list-services.md) and issassist-api `docs/projects/2026-12-01-ia-0069-kasten-ai-analysis.md` (isstech-issues#576).
