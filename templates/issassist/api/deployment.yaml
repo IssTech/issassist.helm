@@ -2,6 +2,12 @@
 {{- $llmTls := include "issassist.llmClientTls" . | fromJson }}
 {{- $rtAuto := include "issassist.restoreTestAutoRegister" . | fromJson }}
 {{- $fsGroup := include "issassist.apiFsGroup" . }}
+{{- /* The CA bundle for the public-URL self-check (IA-0007 #372). Defaulted here, not
+     only in values.yaml: an upgrade with --reuse-values keeps the old release's values,
+     which have no api.publicUrlCheck at all. */}}
+{{- $selfCheckCa := ((.Values.api | default dict).publicUrlCheck | default dict).caBundleSecret | default dict }}
+{{- $selfCheckCaName := ($selfCheckCa.name | default "" | toString | trim) }}
+{{- $selfCheckCaKey := ($selfCheckCa.key | default "ca.crt" | toString | trim) | default "ca.crt" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -117,6 +123,13 @@ spec:
                   fieldPath: spec.nodeName
             - name: IA_ROOT_PATH
               value: "{{ .Values.global.basePath }}/api"
+            {{- if $selfCheckCaName }}
+            # Extra CA trusted when saving the public API URL makes the API call itself
+            # there (api.publicUrlCheck.caBundleSecret, IA-0007 #372). A path, never the
+            # certificate itself.
+            - name: IA_SELF_CHECK_CA_BUNDLE
+              value: "/etc/issassist/self-check-ca/ca.crt"
+            {{- end }}
             # The proxies whose X-Forwarded-* headers are trusted (IA-0036, security
             # review H1). Empty (the default) trusts none: the API sees the proxy's own
             # address, as it always effectively did. Never "*": that trusts a header the
@@ -339,6 +352,11 @@ spec:
               mountPath: "/etc/issassist-restore-test-key"
               readOnly: true
             {{- end }}
+            {{- if $selfCheckCaName }}
+            - name: self-check-ca
+              mountPath: "/etc/issassist/self-check-ca"
+              readOnly: true
+            {{- end }}
       volumes:
         - name: api-config
           configMap:
@@ -398,6 +416,19 @@ spec:
               - key: token
                 path: token
               - key: ca.crt
+                path: ca.crt
+        {{- end }}
+        {{- if $selfCheckCaName }}
+        # Only the one key, as ca.crt. A CA certificate is public, so 0444. Optional, so a
+        # mistyped name cannot keep the API from starting; the file is then missing and
+        # saving the public API URL is refused with "cannot be read" -- never skipped.
+        - name: self-check-ca
+          secret:
+            secretName: {{ $selfCheckCaName | quote }}
+            optional: true
+            defaultMode: 0444
+            items:
+              - key: {{ $selfCheckCaKey | quote }}
                 path: ca.crt
         {{- end }}
 {{ end }}
