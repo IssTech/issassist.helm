@@ -255,6 +255,12 @@ spec:
                 secretKeyRef:
                   name: api-kasten-rt-secret-key
                   key: "kasten-rt-secret-key"
+            # Encrypts the Kasten connector tokens at rest (#603 P1).
+            - name: IA_KASTEN_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: api-kasten-secret-key
+                  key: "kasten-secret-key"
             - name: IA_REPORTING_SALT
               valueFrom:
                 secretKeyRef:
