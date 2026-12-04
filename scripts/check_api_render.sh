@@ -35,4 +35,10 @@ expect "an empty entry is refused"                     'no /0' -- --set "api.for
 expect "an out-of-range octet is refused"              'no /0' -- --set "api.forwardedAllowIps=10.0.0.256"
 expect_fwd "an IPv6 CIDR is passed through"            '"fd00:10::/64"' -- --set "api.forwardedAllowIps=fd00:10::/64"
 expect_fwd "an IPv6 address is passed through"         '"2001:db8::1"' -- --set "api.forwardedAllowIps=2001:db8::1"
+# #603 P1: the Kasten connector token is encrypted with its own generated key, read
+# from a Secret, never a value in the template.
+expect "the Kasten token key Secret is generated"       'autogenerate: "kasten-secret-key"' --
+expect "the API reads IA_KASTEN_SECRET_KEY from it"     'name: api-kasten-secret-key' --
+if [ "$(render | grep -A1 'name: IA_KASTEN_SECRET_KEY' | tail -1 | sed 's/^ *//')" = "valueFrom:" ]; then
+  echo "ok   the Kasten token key comes from a secretKeyRef"; else echo "FAIL the Kasten token key comes from a secretKeyRef"; fail=1; fi
 exit $fail
