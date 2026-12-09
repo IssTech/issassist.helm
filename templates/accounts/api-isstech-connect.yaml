@@ -1,8 +1,9 @@
-{{- if .Values.api.issTechConnect.url }}
+{{- if include "issassist.issTechConnectUrl" . }}
 # Credentials for the connection to IssTech's dashboard.
 #
-# Only rendered when a dashboard URL is configured, so an installation that never
-# connects carries no Secret at all.
+# Only rendered when the installation has a dashboard address (the default; not with
+# `url: ""` and never on a Dark Site, see issassist.issTechConnectUrl), so an
+# installation that never connects carries no Secret at all.
 #
 # Two values with very different lifetimes:
 #
@@ -24,5 +25,5 @@ metadata:
     secret-generator.v1.mittwald.de/autogenerate: "secret-key"
     secret-generator.v1.mittwald.de/length: "64"
 stringData:
-  activation-code: {{ .Values.api.issTechConnect.activationCode | quote }}
+  activation-code: {{ .Values.api.issTechConnect.activationCode | default "" | quote }}
 {{- end }}

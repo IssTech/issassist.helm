@@ -377,12 +377,16 @@ api:
   # Traffic is one-way: IssAssist calls the dashboard, never the reverse. Nothing
   # here opens an inbound path.
   #
-  # Leave `url` empty and this installation never contacts IssTech at all — no
-  # scheduled job, no connection, no traffic. There is no separate on/off switch;
-  # configuring it is the opt-in.
+  # Set `url: ""` and this installation never contacts IssTech at all — no
+  # scheduled job, no connection, no traffic. A Dark Site (global.darkSite: true)
+  # never contacts IssTech either, whatever `url` says.
+  #
+  # The address alone sends nothing: until an activation code is given here or an
+  # operator registers under Configuration, the API only logs "not registered".
   issTechConnect:
-    # Base URL of the IssTech dashboard, e.g. https://dashboard.int.isstech.io
-    url: ""
+    # IssTech Dashboard. Default for every installation (IA-0084); set "" to switch
+    # the connection off. Ignored when global.darkSite is true.
+    url: "https://dashboard.int.isstech.io"
 
     # Single-use activation code supplied by IssTech. Exchanged once on first start
     # for a long-lived credential, then spent — so it is harmless to leave here

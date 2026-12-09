@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dashboard address as default</title>
+<meta name="claude:search" content="A mockup for an IssAssist change, in Swedish. It makes the IssTech Dashboard address a default in the Helm chart, and makes the connection test result smaller on screen. It shows the values diff, what each install mode renders, and a before and after of the test card, with questions to approve.">
+<style>
+/* VOICE: a calm engineering memo for the owner to approve
+   IDEA: a change request, with the diff as the centrepiece
+   PICTURE: the values diff and a before/after of the test card
+   COLOUR and TYPE: journal article: white, ink, ultramarine; Spectral + Inter
+   LAYOUT: one reading column, wide figures, questions last */
+@import url('https://fonts.googleapis.com/css2?family=Spectral:wght@500;600&family=Inter:wght@400;600&family=JetBrains+Mono&display=swap');
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d0e18);--ink:light-dark(#14110f,#e8e8f0);--mute:light-dark(#5d6170,#9a9db0);--line:light-dark(#e3e5ec,#262a3d);--acc:light-dark(#1d2bd8,#8f99ff);--ok:light-dark(#1a7f37,#5bd17d);--bad:light-dark(#c1121f,#ff6b74);--card:light-dark(#f7f8fb,#151729)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px);max-width:980px;margin:auto}
+h1,h2{font-family:Spectral,Georgia,serif;font-weight:600;line-height:1.1;text-wrap:balance}
+h1{font-size:clamp(30px,4.4vw,44px);margin:0 0 .4em}h2{font-size:26px;margin:2em 0 .5em}
+p,li{max-width:70ch}.mute{color:var(--mute);font-size:14px}
+pre{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;font:14px/1.6 'JetBrains Mono',monospace}
+.add{color:var(--ok)}.del{color:var(--bad)}
+code{font:14px 'JetBrains Mono',monospace;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;font-size:15px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{font-weight:600}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.mock{border:1px solid var(--line);border-radius:12px;padding:16px;background:var(--card);font-size:14px}
+.mock h4{margin:0 0 8px;font-size:15px}.lbl{font-size:13px;color:var(--mute);margin-bottom:6px}
+.row{display:grid;grid-template-columns:1.2rem 6rem 1fr;gap:6px;padding:3px 0}
+.x{color:var(--bad);font-weight:700}.d{opacity:.45}
+.alert{border:1px solid var(--bad);border-radius:8px;padding:10px;margin-top:6px}
+.btn{display:inline-block;border:1px solid var(--line);border-radius:6px;padding:4px 10px;font-size:13px;margin-top:8px}
+.q{border-left:3px solid var(--acc);padding:4px 0 4px 14px;margin:14px 0}
+@media(max-width:600px){.two{grid-template-columns:1fr}table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;font-weight:600}}
+</style></head><body>
+<main class="band">
+<h1>IssTech Dashboard-adressen blir default i Helm</h1>
+<p class="mute">IssAssist · issassist.helm (+ webgui) · mockup 2026/12/09 · grind ① väntar på godkännande</p>
+<p>En kund (Preview-installation) fick ”ingen Dashboard-adress” när de klickade på Test connection, eftersom <code>api.issTechConnect.url</code> var tom. Från och med nu får varje installation adressen som standard. Dark Site och ett uttryckligt ”av” är de enda lägen som saknar adress.</p>
+
+<h2>A · Ändringen i chartet</h2>
+<pre><span class="mute"># values.yaml</span>
+  issTechConnect:
+<span class="mute">    # IssTech Dashboard. Default for every installation; set "" to switch the
+    # connection off. Ignored when global.darkSite is true.</span>
+<span class="del">-   url: ""</span>
+<span class="add">+   url: "https://dashboard.int.isstech.io"</span>
+
+<span class="mute"># templates/issassist/api/deployment.yaml (+ accounts/api-isstech-connect.yaml)</span>
+<span class="del">- {{- if .Values.api.issTechConnect.url }}</span>
+<span class="add">+ {{- if and .Values.api.issTechConnect.url (not .Values.global.darkSite) }}</span></pre>
+
+<table class="stack">
+<thead><tr><th>Installation</th><th>Helm-värden</th><th>IA_DASHBOARD_URL</th><th>Sidan visar</th></tr></thead>
+<tbody>
+<tr><td>Ny, standard</td><td>inget satt</td><td><code>https://dashboard.int.isstech.io</code></td><td>Online, Test connection</td></tr>
+<tr><td>Dark Site</td><td><code>global.darkSite: true</code></td><td>sätts inte</td><td>Dark Site, ingen test</td></tr>
+<tr><td>Uttryckligen av</td><td><code>url: ""</code></td><td>sätts inte</td><td>Off</td></tr>
+<tr><td>Egen adress</td><td><code>url: https://…</code></td><td>den egna adressen</td><td>Online</td></tr>
+<tr><td>Kunden (Preview) i dag</td><td>tom, satt av chartets default</td><td>adressen kommer med nästa uppgradering</td><td>Online. Ask IssTech eller kod krävs sedan</td></tr>
+</tbody></table>
+
+<p><strong>Adress men ingen kod:</strong> ingenting skickas. Utan aktiveringskod loggar API:t bara ”not registered” (<code>enrol_if_needed</code>). Inget går iväg förrän någon trycker <em>Ask IssTech</em> eller anger en kod. Test connection kontaktar bara adressen, och bara när någon klickar.</p>
+<p><strong>Till RELEASE.md, i fetstil:</strong> en installation som medvetet hade en tom adress blir Online vid uppgradering. Vill ni inte det, sätt <code>api.issTechConnect.url: ""</code> uttryckligen.</p>
+
+<h2>B · Testresultatet tar mindre plats</h2>
+<p>Stannar testet tidigt blir det i dag en hög rad med ”Not tried”-rader. Förslaget: visa bara steget som felade och vad man gör åt det, och lägg resten bakom en länk.</p>
+<div class="two">
+<div class="mock"><div class="lbl">I dag</div><h4>Test connection</h4>
+<div class="row"><span class="x">✕</span><b>Configuration</b><span>No IssTech Dashboard address is configured…</span></div>
+<div class="row d"><span>–</span><b>DNS</b><span>Not tried</span></div>
+<div class="row d"><span>–</span><b>TCP 443</b><span>Not tried</span></div>
+<div class="row d"><span>–</span><b>Proxy</b><span>Not tried</span></div>
+<div class="row d"><span>–</span><b>TLS</b><span>Not tried</span></div>
+<div class="row d"><span>–</span><b>HTTP</b><span>Not tried</span></div>
+<div class="row d"><span>–</span><b>Registration</b><span>Not tried</span></div>
+<div class="row d"><span>–</span><b>Clock</b><span>Not tried</span></div>
+<p class="mute">Stopped at the first failure. Nothing was sent to IssTech.</p></div>
+<div class="mock"><div class="lbl">Förslag</div><h4>Test connection · <span style="color:var(--bad)">Not reachable</span></h4>
+<div class="alert"><b>Stopped at TLS:</b> the certificate was issued by ”Corp Inspect CA”, which is not trusted.<br><b>Fix:</b> exempt dashboard.int.isstech.io from TLS inspection, or set api.issTechConnect.caCertPath.</div>
+<p class="mute" style="margin:8px 0 0">✓ DNS · ✓ Network and proxy · ✕ TLS · 2 steps not tried</p>
+<span class="btn">Show all steps</span> <span class="btn">Copy result for support</span></div>
+</div>
+<p class="mute">Gäller både Reporting och IssTech connection. När alla steg är gröna visas en rad: ”IssTech can be reached · 5 steps passed”, och stegen öppnas på klick.</p>
+
+<h2>Att godkänna</h2>
+<div class="q"><b>Q1.</b> Default-adressen <code>https://dashboard.int.isstech.io</code>. Rekommenderas: ja. Det är samma adress som staging redan använder.</div>
+<div class="q"><b>Q2.</b> Ska Dark Site alltid vinna över adressen, så att <code>darkSite: true</code> aldrig sätter någon URL? Rekommenderas: ja.</div>
+<div class="q"><b>Q3.</b> Kompakt testresultat (B). Rekommenderas: ja, på båda sidorna.</div>
+<div class="q"><b>Q4.</b> Ska det med som patch till kundens version? Svaret beror på vilken version de kör. Den står längst ner på sidan.</div>
+</main>
+</body></html>
