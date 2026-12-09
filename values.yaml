@@ -584,6 +584,21 @@ kastenConnector:
   podLogs:
     enabled: false
     namespace: kasten-io
+  # "Kasten: what Kasten support asks for" in Logs -> Send logs to IssTech support
+  # (IA-0086, #623): a read-only rebuild of Kasten's k10_debug.sh, without exec.
+  # ON by default; only an explicit false removes it. Adds to the connector:
+  #   ClusterRole: get/list csidrivers, volumesnapshotclasses, apiservices;
+  #   Role `<serviceAccountName>-support` in podLogs.namespace (K10's namespace):
+  #     get/list pods, services, events (core and events.k8s.io), deployments,
+  #     storagerepositories (repositories.kio.kasten.io).
+  # Never Secrets (IssAssist never reads the k10-license Secret), ConfigMaps, exec,
+  # attach or port-forward; nothing can be created, changed or deleted. K10's pod logs
+  # still need podLogs above. Re-apply the connector on every monitored cluster.
+  # Customers who apply their own role instead of this template must add these rights.
+  # ACCEPTED RISK (as L2 for podLogs): listing pods and deployments returns their specs,
+  # literal env values included, over TLS to the IssAssist API, which discards them.
+  supportBundle:
+    enabled: true
   # Kasten restore tests (IA-0050, #539): restore a restore point into ONE pre-created
   # restore-test namespace, check the application, scan it (yara below) and empty the
   # namespace again. Off by default. true renders templates/kasten/restore-tests.yaml:

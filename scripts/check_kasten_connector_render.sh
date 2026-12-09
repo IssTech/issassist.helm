@@ -31,11 +31,12 @@ if [ "$gets_off" = "$gets_on" ]; then echo "ok   the inventory rules are list on
 else echo "FAIL the inventory rules are list only ($gets_off vs $gets_on get rules)"; fail=1; fi
 expect_not "never exec into pods"                     'pods/exec|pods/log|pods/attach' -- "${inv[@]}"
 # Pod logs for support (IA-0026 slice 2): a namespaced Role, opt-in, nothing more.
+# Matched by name: the support-bundle Role (IA-0086) is a second Role, on by default.
 pl=(--set kastenConnector.podLogs.enabled=true)
-expect_not "no pod-log Role by default"               'kind: Role$' --
-expect_not "podLogs yes is not true"                  'kind: Role$' -- --set kastenConnector.podLogs.enabled=yes
-expect_not "podLogs removed (older release) is off"   'kind: Role$' -- --set kastenConnector.podLogs=null
-expect "podLogs true renders a Role"                  'kind: Role$' -- "${pl[@]}"
+expect_not "no pod-log Role by default"               'name: .*-podlogs$' --
+expect_not "podLogs yes is not true"                  'name: .*-podlogs$' -- --set kastenConnector.podLogs.enabled=yes
+expect_not "podLogs removed (older release) is off"   'name: .*-podlogs$' -- --set kastenConnector.podLogs=null
+expect "podLogs true renders a Role"                  'name: .*-podlogs$' -- "${pl[@]}"
 expect "in kasten-io by default"                      'namespace: kasten-io' -- "${pl[@]}"
 expect "in the namespace given"                       'namespace: k10$' -- "${pl[@]}" --set kastenConnector.podLogs.namespace=k10
 expect "bound to the connector"                       'kind: RoleBinding' -- "${pl[@]}"
