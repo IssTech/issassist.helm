@@ -179,11 +179,13 @@ spec:
               {{- $previewOk = or (kindIs "invalid" $allowed) (eq ($allowed | toString) "true") }}
               {{- end }}
               value: {{ ternary "true" "false" $previewOk | quote }}
-{{- if .Values.api.issTechConnect.url }}
-            # Connection to IssTech's dashboard. Absent entirely when no URL is
-            # configured, so the application never registers the reporting job.
+{{- $dashboardUrl := include "issassist.issTechConnectUrl" . }}
+{{- if $dashboardUrl }}
+            # Connection to IssTech's dashboard (IA-0084: on by default). Absent
+            # entirely with `url: ""` or on a Dark Site, so the application never
+            # registers the reporting job.
             - name: IA_DASHBOARD_URL
-              value: {{ .Values.api.issTechConnect.url | quote }}
+              value: {{ $dashboardUrl | quote }}
             - name: IA_DASHBOARD_ACTIVATION_CODE
               valueFrom:
                 secretKeyRef:
@@ -196,7 +198,7 @@ spec:
                 secretKeyRef:
                   name: api-isstech-connect
                   key: "secret-key"
-{{- if .Values.api.issTechConnect.caCertPath }}
+{{- if (.Values.api.issTechConnect | default dict).caCertPath }}
             # Dark Site behind a TLS-inspecting proxy. Verification stays on; the
             # proxy's CA is trusted instead.
             - name: IA_DASHBOARD_CA_CERT_PATH

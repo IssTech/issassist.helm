@@ -23,7 +23,7 @@ Toppnycklarna i `values.yaml` på `review`:
 | `aiAnalysis` | — | AI-analys (IssAssist 2.0) |
 | `logging` | — | |
 | `support` | — | |
-| `api` | `true` | inkl. `api.issTechConnect` (anslutning till IssTechs Dashboard; tom `url` = ingenting renderas) |
+| `api` | `true` | inkl. `api.issTechConnect` (anslutning till IssTechs Dashboard; `url` default `https://dashboard.int.isstech.io`; `""` eller Dark Site = ingenting renderas, helpern `issassist.issTechConnectUrl`) |
 | `webGUI` | `true` | |
 | `tsmAgent` | `true` | av = även dess Postgres/Valkey (`templates/dependencies/tsm-agent-*`) |
 | `pgAdmin` | `false` | `templates/tools/pgadmin/` |

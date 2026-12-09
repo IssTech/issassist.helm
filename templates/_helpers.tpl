@@ -20,6 +20,26 @@ Two ways to supply registry credentials:
 {{- end }}
 
 {{/*
+The IssTech Dashboard address this installation reports to (IA-0084, #621), or "" for
+none. Every template that renders part of the connection gates on this, never on
+`api.issTechConnect.url` directly, so the rules cannot drift apart:
+  * `api.issTechConnect.url` defaults to https://dashboard.int.isstech.io in values.yaml;
+    "" (or blank) switches the connection off;
+  * a Dark Site never gets an address, also when one is set explicitly. Fails closed
+    like IA_DARK_SITE (ai-analysis-configmap.yaml): only a literal `global.darkSite:
+    false` is not dark, so a missing or unreadable value renders no address.
+Read through `default dict`: `--reuse-values` from a release without these keys.
+*/}}
+{{- define "issassist.issTechConnectUrl" -}}
+{{- $global := .Values.global | default dict -}}
+{{- $connect := (.Values.api | default dict).issTechConnect | default dict -}}
+{{- $url := $connect.url | default "" | toString | trim -}}
+{{- if and $url (hasKey $global "darkSite") (eq (toString $global.darkSite) "false") -}}
+{{- $url -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 The registry Secret IBM Bob's run pods pull their images with, in the run namespace
 (#463 slice 4, 2026/11/04): "" for none.
   * bob.imagePullSecret set: that name ("none": images the nodes can pull without one);
