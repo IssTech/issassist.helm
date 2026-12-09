@@ -57,6 +57,21 @@ expect "custom url + caCertPath: the CA path renders" 'name: IA_DASHBOARD_CA_CER
 expect     "issTechConnect gone (older release) renders" '^kind: Deployment' -- --set api.issTechConnect=null
 expect_not "issTechConnect gone: nothing"                "$none" -- --set api.issTechConnect=null
 
+# 5. The Secret is kept when the connection is switched off (fix/621-keep-connect-secret):
+# its generated secret-key decrypts the stored enrolment, so `url: ""` or darkSite must
+# not delete it. Checked inside the Secret's own document, not anywhere in the render.
+keep_of() {
+  render "$@" | awk '
+    /^---/ { doc=0; secret=0 }
+    /^kind: Secret$/ { secret=1 }
+    /^kind: / && !/^kind: Secret$/ { secret=0 }
+    secret && /^  name: api-isstech-connect$/ { doc=1 }
+    doc && /^    helm\.sh\/resource-policy: "?keep"?$/ { found=1 }
+    END { print found ? "keep" : "none" }'
+}
+if [ "$(keep_of)" = "keep" ]; then echo "ok   the connection Secret carries helm.sh/resource-policy: keep"
+else echo "FAIL the connection Secret carries helm.sh/resource-policy: keep"; fail=1; fi
+
 # The default address is the one documented, and only the API carries it.
 if grep -qE "^    url: \"${default_url}\"" values.yaml; then echo "ok   values.yaml carries the default address"
 else echo "FAIL values.yaml carries the default address"; fail=1; fi
