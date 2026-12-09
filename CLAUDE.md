@@ -28,7 +28,10 @@ pattern for any new conditional Helm dependency.
 `false`) gates the read-only connector in `templates/kasten/connector.yaml`;
 `kastenConnector.inventory`, `.podLogs.enabled`, `.restoreTests.enabled` and `.yara.*` are
 separate opt-ins, and `templates/issassist/api/kasten-configmap.yaml` carries them to the
-API as `IA_KASTEN_*` env vars. AvePoint has no enable switch — that integration is enabled
+API as `IA_KASTEN_*` env vars. `.supportBundle.enabled` (IA-0086) is the one opt-*out*:
+default `true`, only an explicit `false` removes its read-only rules, and it is not passed
+to the API (the API asks the cluster what it may read).
+`scripts/check_kasten_connector_rbac_render.sh` fails on any non-read rule. AvePoint has no enable switch — that integration is enabled
 via issassist-api's own config (the chart only creates its read-only `avepoint` login and
 the `avepointRunCheck` job under `api`). If you add a Helm-level switch, follow the
 Kubernetes-first design rule in the root `CLAUDE.md` (values.yaml key → ConfigMap → env
