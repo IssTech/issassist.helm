@@ -20,6 +20,14 @@ kind: Secret
 metadata:
   name: api-isstech-connect
   annotations:
+    # Kept when the connection is switched off (`url: ""`, `global.darkSite`) or the
+    # release is uninstalled: secret-key is the only thing that decrypts the stored
+    # enrolment, and Helm would otherwise delete it with the Secret. Switched on again,
+    # Helm adopts the kept Secret (same release) and patches only activation-code;
+    # secret-key is in no manifest, so it is neither overwritten nor regenerated (the
+    # generator fills a key only when it is missing). To truly reset, delete the
+    # Secret by hand. fix/621-keep-connect-secret, isstech-issues#621.
+    helm.sh/resource-policy: keep
     # Generated once and preserved across upgrades. Without this the key would be
     # regenerated on every `helm upgrade`, silently orphaning the stored credential.
     secret-generator.v1.mittwald.de/autogenerate: "secret-key"

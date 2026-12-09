@@ -67,6 +67,17 @@ and both `ci/` sets.
   `helm.sh/resource-policy: keep`, so switching the address off (and now: switching
   `darkSite` on) deletes the generated `secret-key`, and the stored enrolment credential
   becomes undecryptable. Called out in bold in the release note.
+  **Fixed in fix/621-keep-connect-secret-20261209 (owner yes 2026/12/09):** the Secret
+  now carries `helm.sh/resource-policy: keep`, checked by
+  `scripts/check_isstech_connect_render.sh` (red before the annotation). Why a kept
+  Secret is not regenerated or overwritten when the connection comes back: Helm adopts a
+  resource whose `meta.helm.sh/release-name`/`-namespace` match the release (a kept
+  Secret still carries them) and patches only what the manifest names --
+  `activation-code`; `secret-key` is in no manifest, and kubernetes-secret-generator's
+  `autogenerate` fills a key only when it is missing (the same rule every upgrade already
+  relies on). The trap left: a reinstall under a *different* release name meets the kept
+  Secret and stops; the release note says to delete it by hand, which is also the way to
+  truly reset.
 
 ## Not done here
 
