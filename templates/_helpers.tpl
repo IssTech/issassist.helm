@@ -69,6 +69,45 @@ The registry Secret IBM Bob's run pods pull their images with, in the run namesp
 {{- end -}}
 {{- end }}
 
+{{/*
+The registry Secret the IBM SP restore-test pods pull their image with, in
+sp-restore-tests (isstech-issues#643): "" for none. Same rules as Bob's run pods:
+  * tsmAgent.restoreTests.imagePullSecret set: that name ("none": no Secret);
+  * else imageCredentials.existingSecret: the same name, which the operator also
+    creates in sp-restore-tests;
+  * else isstech-repository-auth, which the chart renders there from
+    imageCredentials (templates/issassist/tsm-agent/restore-tests.yaml).
+The agent may create and delete Secrets in sp-restore-tests (restore-test-proxy-<id>),
+so a name of that shape is refused: it could be deleted by the agent's cleanup.
+Read through `default dict`: `--reuse-values` from a release without these keys.
+*/}}
+{{- define "issassist.restoreTestPullSecret" -}}
+{{- $rt := ((.Values.tsmAgent | default dict).restoreTests | default dict) -}}
+{{- $name := toString ($rt.imagePullSecret | default "") -}}
+{{- if ne $name "none" -}}
+{{- if not $name -}}{{- $name = include "issassist.imagePullSecretName" . -}}{{- end -}}
+{{- if or (gt (len $name) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $name)) -}}
+{{- fail "tsmAgent.restoreTests.imagePullSecret must be a Secret name or \"none\"" -}}
+{{- end -}}
+{{- if hasPrefix "restore-test-proxy-" $name -}}
+{{- fail "tsmAgent.restoreTests.imagePullSecret must not start with restore-test-proxy-" -}}
+{{- end -}}
+{{- $name -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The restore-test client image (isstech-issues#643), refused unless pinned by digest.
+*/}}
+{{- define "issassist.restoreTestImage" -}}
+{{- $rt := ((.Values.tsmAgent | default dict).restoreTests | default dict) -}}
+{{- $image := toString ($rt.image | default "ghcr.io/isstech/tsm-client-docker@sha256:f01d21e4bc97c67cd6d7e2b5416589b5f63032c89c27737245f8b712c683038d") -}}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$" $image) -}}
+{{- fail "tsmAgent.restoreTests.image must be pinned by digest (…@sha256:<64 hex>)" -}}
+{{- end -}}
+{{- $image -}}
+{{- end }}
+
 {{- define "imagePullSecret" }}
 {{- with .Values.imageCredentials }}
 {{- printf "{\"auths\":{\"%s\":{\"username\":\"%s\",\"password\":\"%s\",\"auth\":\"%s\"}}}" .registry .username .password (printf "%s:%s" .username .password | b64enc) | b64enc }}

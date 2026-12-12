@@ -83,6 +83,12 @@ spec:
             - name: IA_TAPE_SYNC_CONCURRENCY
               value: {{ $tapeSync.concurrency | quote }}
             {{- end }}
+            # The restore-test client image and its pull Secret in sp-restore-tests
+            # (isstech-issues#643). "" = no pull Secret.
+            - name: IA_K8S_RESTORE_TEST_IMAGE
+              value: {{ include "issassist.restoreTestImage" . | quote }}
+            - name: IA_K8S_RESTORE_TEST_IMAGE_PULL_SECRET
+              value: {{ include "issassist.restoreTestPullSecret" . | quote }}
             {{- if .Values.tsmAgent.restoreTests.storageClass }}
             - name: IA_K8S_RESTORE_TEST_STORAGE_CLASS_NAME
               value: {{ .Values.tsmAgent.restoreTests.storageClass }}

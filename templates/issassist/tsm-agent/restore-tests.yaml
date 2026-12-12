@@ -1,0 +1,55 @@
+{{/*
+What the tsm-agent needs in sp-restore-tests, beyond the ClusterRole sp-restore-tester
+(clusterroles.yaml, rolebindings.yaml). Rendered with the namespace itself:
+`clusterScoped.create` and `tsmAgent.enabled`.
+
+* isstech-issues#643: the registry Secret the restore-test pods pull their image with
+  (`issassist.restoreTestPullSecret`). From imageCredentials the chart renders it here,
+  as it does in the release namespace. An operator's own
+  (imageCredentials.existingSecret, or tsmAgent.restoreTests.imagePullSecret) is
+  created here by the operator: a pod can only use a pull Secret of its own namespace.
+* isstech-issues#644: the agent puts each restore test's proxy node password in a
+  Secret `restore-test-proxy-<id>`, mounted into that test's pod as a read-only file,
+  and deletes it with the test. The Role below allows exactly that: create and delete
+  Secrets, in this namespace only. No get, list or watch: the agent never reads a
+  Secret back through the API server.
+*/}}
+{{- if and .Values.clusterScoped.create .Values.tsmAgent.enabled }}
+{{- $pull := include "issassist.restoreTestPullSecret" . }}
+{{- $rt := ((.Values.tsmAgent | default dict).restoreTests | default dict) }}
+{{- if and $pull (not .Values.imageCredentials.existingSecret) (not $rt.imagePullSecret) }}
+# imageCredentials, as the release namespace has it: the restore-test pods pull with it.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $pull }}
+  namespace: sp-restore-tests
+type: kubernetes.io/dockerconfigjson
+data:
+  .dockerconfigjson: {{ template "imagePullSecret" . }}
+---
+{{- end }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: sp-restore-tests
+  name: sp-restore-test-secrets
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  namespace: sp-restore-tests
+  name: sp-restore-test-secrets
+subjects:
+  - kind: ServiceAccount
+    name: tsm-agent
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  kind: Role
+  name: sp-restore-test-secrets
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}
