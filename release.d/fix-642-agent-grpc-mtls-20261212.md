@@ -2,13 +2,10 @@
 release: 1.6.0
 date: 2026/12/12
 ---
-### The Storage Protect agent now accepts calls only from the API, over mutual TLS (#642)
+### The Storage Protect agent's connection to the API: mutual TLS and a network rule (#642)
 
-- **What it is:** a security fix. Every call into the IBM Storage Protect agent
-  (`tsm-agent`) reaches it on port 50051, and some of those calls act with the
-  Operations Center's system credential: cancelling processes, granting proxy nodes,
-  registering nodes, licence audits. Until now that port was unencrypted, checked no
-  caller, and was reachable from any pod in the cluster. Now two things close it:
+- **What it is:** hardening of the connection between the API and the IBM Storage
+  Protect agent (`tsm-agent`, port 50051). Two things now protect it:
   1. **Mutual TLS.** The API and the agent present certificates to each other. The
      agent refuses a caller that has no certificate from the installation's own CA.
      The API refuses an agent whose certificate does not come from that CA, or does

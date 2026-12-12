@@ -1,19 +1,16 @@
 # tsm-agent gRPC: mutual TLS and an ingress NetworkPolicy (#642)
 
 Issue: [IssTech/isstech-issues#642](https://github.com/IssTech/isstech-issues/issues/642), P1, 1.6.0.
-Found in the #632 security design review (blocker B1), pre-existing. Blocks #632.
 Mockup: R1 and R4 approved by the owner 2026/12/12,
 <https://claude.ai/artifact/HwAj6z4QRqFfTPgJhUmv5y> (private). It is deliberately not
 copied into this repository: this repository is public, and the same mockup covers
 fixes that have not shipped yet.
 
-## The problem
+## The change
 
-The `tsm-agent-config` ConfigMap set `[connection] tls = false`, and `api-config` set
-`[tsm_agent] tls = false`. So the shared gRPC server in issassist-utils used
-`add_insecure_port`. No NetworkPolicy selected the agent's pods. Any pod in any
-namespace could therefore call every RPC on `tsm-agent:50051`, including the ones that
-run with the Operations Center's credential.
+The agent's gRPC port now requires mutual TLS by default, and a NetworkPolicy admits only
+the API's pods. Both use code and certificates the product already had. The security
+background is kept in the private issue.
 
 ## What was already there, and is now used
 

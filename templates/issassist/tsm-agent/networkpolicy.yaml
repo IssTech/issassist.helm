@@ -1,9 +1,6 @@
 {{- if .Values.tsmAgent.enabled }}
 {{- /*
-  Who may reach the agent's gRPC port (#642). Before this, no policy selected the
-  agent's pods, so any pod in any namespace could call every RPC -- including those
-  that act with the Operations Center's credential (CANCEL PROCESS, GRANT PROXYNODE,
-  node registration, AUDIT LICENSES).
+  Who may reach the agent's gRPC port (#642).
 
   Only the API's pods in this namespace, and the old sync CronJobs' pods when
   tsmAgent.sync.useCronJobs is on (only possible with TLS off). Nothing else calls
