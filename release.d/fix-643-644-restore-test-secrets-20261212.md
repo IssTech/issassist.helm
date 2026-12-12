@@ -22,7 +22,8 @@ date: 2026/12/12
   - a Secret `isstech-repository-auth`, rendered from `imageCredentials`;
   - a Role and RoleBinding `sp-restore-test-secrets` that let the `tsm-agent`
     ServiceAccount create and delete Secrets there, and nothing else. It cannot read or
-    list them.
+    list them through the Kubernetes API; as before, it can create pods there, and a pod
+    can mount any Secret of its namespace.
 - **What changed for them:**
   - **If you use `imageCredentials.existingSecret`, create a Secret of the same name in
     `sp-restore-tests` too:**

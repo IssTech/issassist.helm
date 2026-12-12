@@ -13,6 +13,9 @@ What the tsm-agent needs in sp-restore-tests, beyond the ClusterRole sp-restore-
   and deletes it with the test. The Role below allows exactly that: create and delete
   Secrets, in this namespace only. No get, list or watch: the agent never reads a
   Secret back through the API server.
+  Not a wall: sp-restore-tester lets the agent create pods here, and a pod can mount
+  any Secret of its namespace, the pull Secret included. Unlike Bob's run namespace
+  there is no admission policy pinning what those pods may be (a later step).
 */}}
 {{- if and .Values.clusterScoped.create .Values.tsmAgent.enabled }}
 {{- $pull := include "issassist.restoreTestPullSecret" . }}
