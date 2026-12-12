@@ -456,6 +456,24 @@ tsmAgent:
     concurrency: 4
 
   restoreTests:
+    # The image of the restore test pods, which holds IBM's backup-archive client
+    # (isstech-issues#643). Pinned by digest: a tag can be moved to other contents,
+    # so the chart refuses one. Pulled IfNotPresent. To use an image you built
+    # yourself, build it from IssTech/tsm-client-docker (the agent runs that
+    # image's /__issassist/entrypoint.py; a pod whose image has none refuses to
+    # start), push it to your registry and put its digest here.
+    image: "ghcr.io/isstech/tsm-client-docker@sha256:f01d21e4bc97c67cd6d7e2b5416589b5f63032c89c27737245f8b712c683038d"
+    # The registry Secret the restore test pods pull that image with, in the
+    # namespace sp-restore-tests:
+    #   ""     (default) the release's own pull Secret: the chart renders
+    #          isstech-repository-auth there from imageCredentials, as it does in
+    #          the release namespace. With imageCredentials.existingSecret set, that
+    #          name is used, and YOU MUST CREATE THAT SECRET IN sp-restore-tests TOO:
+    #          a pod can only use a pull Secret of its own namespace.
+    #   <name> a Secret you created in sp-restore-tests yourself.
+    #   "none" pull without one (an image the nodes can pull anonymously, or a
+    #          Dark Site mirror that needs no login).
+    imagePullSecret: ""
     # Storage class for restore test volumes.
     # Recommendation: prioritize capacity over random I/O performance.
     storageClass: ~
@@ -519,6 +537,13 @@ pgAdmin:
 #                                        CLUSTER-WIDE
 #   - RoleBinding manage-sp-restore-tests in sp-restore-tests, binding the
 #                                        tsm-agent ServiceAccount to it
+#   - Role + RoleBinding sp-restore-test-secrets in sp-restore-tests: the
+#                                        tsm-agent may create and delete Secrets
+#                                        there (one per restore test, holding its
+#                                        proxy node password; #644). No get/list.
+#   - Secret isstech-repository-auth in sp-restore-tests, from imageCredentials,
+#                                        unless you bring your own (see
+#                                        tsmAgent.restoreTests.imagePullSecret; #643)
 #
 # Kubernetes RBAC escalation-prevention means whoever installs the chart must
 # already hold those permissions, or hold the `escalate` verb. Either way an
