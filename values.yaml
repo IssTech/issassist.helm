@@ -459,7 +459,9 @@ tsmAgent:
     # The image of the restore test pods, which holds IBM's backup-archive client
     # (isstech-issues#643). Pinned by digest: a tag can be moved to other contents,
     # so the chart refuses one. Pulled IfNotPresent. To use an image you built
-    # yourself, push it to your registry and put its digest here.
+    # yourself, build it from IssTech/tsm-client-docker (the agent runs that
+    # image's /__issassist/entrypoint.py; a pod whose image has none refuses to
+    # start), push it to your registry and put its digest here.
     image: "ghcr.io/isstech/tsm-client-docker@sha256:f01d21e4bc97c67cd6d7e2b5416589b5f63032c89c27737245f8b712c683038d"
     # The registry Secret the restore test pods pull that image with, in the
     # namespace sp-restore-tests:
