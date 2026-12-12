@@ -442,8 +442,7 @@ tsmAgent:
     # Define this if type="NodePort":
     # nodePort: 30002
 
-  # The agent's gRPC port, 50051 (#642). Every call into the agent -- including
-  # those that act with the Operations Center's credential -- arrives here.
+  # The agent's gRPC port, 50051 (#642).
   grpc:
     tls:
       # Mutual TLS between the API and the agent, with the certificates the chart

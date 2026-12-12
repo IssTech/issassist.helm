@@ -56,11 +56,21 @@ The probe runs inside the container, so the policy does not apply to it.
 Both processes read their certificate once, from a copy the start script makes. A
 hash annotation cannot follow a renewal: the Secret's content is made by cert-manager
 after the render, and the next `helm upgrade` may be months away. So, while TLS is on,
-each start script runs `/entrypoint.sh` in the background with a small loop next to
-it. Every 300 s the loop compares the mounted `/mnt/certs/tls.crt` (a directory mount,
-which Kubernetes updates) with the copy. When they differ, it waits `RANDOM % 3600`
-seconds, then sends SIGTERM to the server. The container exits with 143, and the
-kubelet starts it again with the new copy. The random wait keeps the three agent
+each start script (`issassist.certRenewalRestart`) runs `/entrypoint.sh` in the
+background with a watcher next to it. Every 300 s the watcher compares the mounted
+`/mnt/certs/tls.crt` (a directory mount, which Kubernetes updates) with the copy. When
+they differ, it waits `RANDOM % 3600` seconds and exits. The script then sends SIGTERM
+to the server and the container ends with the server's exit code (0 after a graceful
+stop); the kubelet starts it again with the new copy.
+
+bash is PID 1 in these containers (the chart's `command: /bin/bash` replaces the
+image's `tini` entrypoint), and the kernel drops a signal PID 1 has no handler for.
+The script therefore traps TERM and INT, passes them to the server and waits until the
+server has gone. The first version of this change lacked that, and every pod stop
+became a SIGKILL after the grace period (security review F2). `wait -n` on the server
+and the watcher means either one ending ends the container: a dead watcher would
+otherwise leave the API holding an expiring certificate behind a healthy HTTP probe
+(F5). The random wait keeps the three agent
 replicas, which share one Secret, from restarting together. The 72 h `renewBefore`
 leaves ample margin.
 
@@ -81,7 +91,10 @@ whichever order. The API never hard-fails on an unreachable agent:
 `use_tsm_agent` logs `Could not connect to TSM agent` and keeps the client. gRPC then
 reconnects with backoff (1 s, at most 15 s). While the agent's RollingUpdate is half
 done, a new connection may land on an old, plaintext replica and fail. The next try
-lands elsewhere. `issassist-api/src/issassist/tests/test_tsm_agent_tls.py` pins the
+lands elsewhere. The gap can last several minutes: a new API pod may spend minutes in
+its startup probe (migrations), and the agent has no readinessProbe, so its Service
+routes to pods that are not listening yet. `helm rollback` to a revision before this
+change turns TLS off again and removes the policy. `issassist-api/src/issassist/tests/test_tsm_agent_tls.py` pins the
 no-crash behaviour.
 
 ## Traps
@@ -89,17 +102,24 @@ no-crash behaviour.
 - **gRPC aborts the process** (not an exception) when given a private key without a
   certificate chain. The API's config therefore needs both `client_cert_path` and
   `client_pkey_path`, which the chart always sets.
-- **`IA_SERVER_TLS`** (agent) overrides `[connection] tls`. The chart does not set it.
-  An operator who adds it by hand can turn TLS off on one side only.
-- **CA rotation** (`issassist-ca`, 10 years, `rotationPolicy: Always`) re-keys the CA.
-  cert-manager does not re-issue leaf certificates when that happens. This is
-  pre-existing and affects every internal TLS link in the chart, not only this one.
+- **Both sides must agree.** The TLS setting comes from the chart for both; set it
+  only through `tsmAgent.grpc.tls.enabled`.
+
+Further operational notes are in the private engineering record in
+issassist-tsm-agent (`docs/projects/2026-12-12-agent-grpc-mtls.md`).
 
 ## Tests
 
-- `scripts/check_agent_grpc_mtls_render.sh`: 57 checks. 31 fail on origin/review. The
-  26 that pass there check things that already existed (the certificates and the
-  labels) or TLS-off behaviour that must stay the same.
+- `scripts/check_agent_grpc_mtls_render.sh`: 65 checks, run in CI. 31 of the first
+  57 fail on origin/review; the 26 that pass there check things that already existed
+  (the certificates and the labels) or TLS-off behaviour that must stay the same. The
+  8 signal and quoting checks added after the security review, plus 4 changed ones,
+  fail on the first version (582f579): 12 of 65.
+- `scripts/check_start_script_signals.sh` (docker, run by hand): the rendered script as
+  PID 1. SIGTERM stops the server within 3 s with exit 0; a renewed certificate, a
+  dead watcher and a dead server each end the container. On 582f579, 2 of 4 fail:
+  `docker stop` took 9 s and ended in SIGKILL (137), and a dead watcher left the
+  container running.
 - issassist-tsm-agent `src/tsm_agent/tests/test_grpc_mtls.py`: 7 tests against the
   real `run_grpc_server` with runtime-generated certificates. Each was seen to fail:
   with `tls=False` (the old chart value), 3 fail. With `require_client_auth=False`,
@@ -109,5 +129,5 @@ no-crash behaviour.
   to fail under a mutation of `use_tsm_agent`.
 - Done by hand: the rendered probe script run against a live mTLS server (exit 0), a
   plaintext server (1) and no server (1). The rendered renewal loop simulated with
-  shortened sleeps: it stays up while the certificate is unchanged, and exits 143
-  after it changes.
+  shortened sleeps: it stays up while the certificate is unchanged, and ends after it
+  changes.

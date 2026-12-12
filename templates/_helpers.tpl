@@ -285,31 +285,50 @@ has renewed its certificate.
 
 The process reads its certificate once, from a copy made at start, so a renewal
 (72 h before expiry) would otherwise go unnoticed until the old certificate expired
-and the other side refused it. Every 5 minutes the mounted Secret (a directory
-mount, which Kubernetes updates) is compared with that copy; once it differs, the
-server is stopped after a random wait of up to an hour, so the replicas, which all
-share one Secret, do not restart together. The kubelet starts the container again
-and the start script copies the new certificate. Expect one restart per pod per
-renewal (yearly, global.certDuration).
+and the other side refused it. Every 5 minutes a watcher compares the mounted Secret
+(a directory mount, which Kubernetes updates) with that copy. Once it differs, the
+watcher waits a random time of up to an hour, so the replicas, which all share one
+Secret, do not restart together, and exits. The server is then stopped and the
+container ends; the kubelet starts it again and the start script copies the new
+certificate. Expect one restart per pod per renewal (yearly, global.certDuration).
+
+bash stays PID 1 here, and the kernel drops any signal PID 1 has no handler for. So
+TERM and INT are trapped and passed on to the server, and the script keeps waiting
+until the server has exited: without that, every pod stop was a SIGKILL after the
+grace period. `wait -n` returns when either the server or the watcher ends, so a
+watcher that dies takes the container with it rather than leaving an expiring
+certificate in a pod that looks healthy.
 
 Follows a line ending in `&& \`: the `true || exit 1` closes that chain.
 dict: mounted -- the certificate in the Secret mount; copy -- the copy read at start.
 */}}
 {{- define "issassist.certRenewalRestart" -}}
 true || exit 1
+stopping=0
 /entrypoint.sh &
 server=$!
+trap 'stopping=1; kill -TERM "$server" 2>/dev/null' TERM INT
 (
   while sleep 300; do
-    renewed=$(cat {{ .mounted }} 2>/dev/null) || continue
-    if [ -n "$renewed" ] && [ "$renewed" != "$(cat {{ .copy }})" ]; then
+    renewed=$(cat {{ .mounted | quote }} 2>/dev/null) || continue
+    if [ -n "$renewed" ] && [ "$renewed" != "$(cat {{ .copy | quote }})" ]; then
       delay=$((RANDOM % 3600))
-      echo "cert-manager renewed {{ .mounted }}: restarting in ${delay} s to load it (#642)"
+      echo "cert-manager renewed the certificate: restarting in ${delay} s to load it (#642)"
       sleep "$delay"
-      kill -TERM "$server"
       exit 0
     fi
   done
 ) &
-wait "$server"
+watcher=$!
+wait -n "$server" "$watcher"
+rc=$?
+if [ "$stopping" = 0 ] && kill -0 "$server" 2>/dev/null; then
+  kill -TERM "$server" 2>/dev/null
+fi
+while kill -0 "$server" 2>/dev/null; do
+  wait "$server"
+  rc=$?
+done
+kill "$watcher" 2>/dev/null
+exit "$rc"
 {{- end }}

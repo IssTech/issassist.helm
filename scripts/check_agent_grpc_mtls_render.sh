@@ -150,16 +150,26 @@ for d in tsm-agent api; do
   if [ -n "$on" ] && [ -n "$off" ] && [ "$on" != "$off" ]; then
     ok "$d: switching TLS changes the pod template (one helm upgrade rolls it)"
   else bad "$d: switching TLS changes the pod template (one helm upgrade rolls it)"; fi
-  expect "$d: TLS on restarts on certificate renewal" 'cert-manager renewed /mnt/certs/tls.crt' -- --show-only "$file"
+  expect "$d: TLS on restarts on certificate renewal" 'cert-manager renewed the certificate' -- --show-only "$file"
   expect_not "$d: TLS off starts as before" 'cert-manager renewed' -- --show-only "$file" --set tsmAgent.grpc.tls.enabled=false
   if render --show-only "$file" --set tsmAgent.grpc.tls.enabled=false | grep -qE '^              /entrypoint.sh$'; then
     ok "$d: TLS off still runs /entrypoint.sh"; else bad "$d: TLS off still runs /entrypoint.sh"; fi
 done
-expect "agent: the renewal check compares with the agent's copy" 'cat /app/data/cert/tsm-agent.crt' -- \
+expect "agent: the renewal check compares with the agent's copy" 'cat "/app/data/cert/tsm-agent.crt"' -- \
   --show-only templates/issassist/tsm-agent/deployment.yaml
-expect "api: the renewal check compares with the API's copy" 'cat /app/data/cert/api.crt' -- \
+expect "api: the renewal check compares with the API's copy" 'cat "/app/data/cert/api.crt"' -- \
   --show-only templates/issassist/api/deployment.yaml
 
+# The start script as PID 1 (security review F2/F5/F7). Behaviour, with docker:
+# scripts/check_start_script_signals.sh.
+for d in tsm-agent api; do
+  file="templates/issassist/${d}/deployment.yaml"
+  expect "$d: TERM and INT are passed on to the server (bash is PID 1)" \
+    "^ +trap 'stopping=1; kill -TERM \"\\\$server\" 2>/dev/null' TERM INT\$" -- --show-only "$file"
+  expect "$d: the script waits until the server has exited" '^ +while kill -0 "\$server" 2>/dev/null; do$' -- --show-only "$file"
+  expect "$d: server or watcher ending ends the container" '^ +wait -n "\$server" "\$watcher"$' -- --show-only "$file"
+  expect "$d: the mounted path is quoted" 'cat "/mnt/certs/tls.crt" 2>/dev/null' -- --show-only "$file"
+done
 agent=templates/issassist/tsm-agent/deployment.yaml
 # The kubelet's gRPC probe cannot do TLS: with TLS on it would kill every agent.
 probe_on=$(render --show-only "$agent" | sed -n '/livenessProbe:/,/timeoutSeconds:/p')

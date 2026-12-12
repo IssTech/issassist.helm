@@ -26,7 +26,9 @@ date: 2026/12/12
   - **During that upgrade**, the API and the agent each restart once, in whichever
     order Kubernetes picks. Until both have restarted, the API cannot reach the agent.
     The API keeps running and retries every few seconds, at most every 15 seconds.
-    Storage Protect pages may show the agent as unavailable for a minute or two. The
+    Storage Protect pages may show the agent as unavailable for a few minutes: a new
+    API pod may take several minutes to start (its first start runs any database
+    migrations), and agent pods take traffic as soon as they start. The
     API's log shows `Could not connect to TSM agent: tsm-agent:50051`. An agent job
     that started in that window may fail; it runs again at its next scheduled time,
     or can be run again with Run now. Once both have restarted, nothing needs to be
@@ -47,10 +49,17 @@ date: 2026/12/12
     `global.certDuration`). Each API and agent container notices within five minutes,
     waits a random time of up to an hour so the replicas do not all go down at once,
     and restarts to load the new certificate. Expect one restart per pod per renewal
-    in `kubectl get pods` (exit code 143). The log line says
-    `cert-manager renewed /mnt/certs/tls.crt: restarting in N s to load it (#642)`.
+    (`RESTARTS` goes up by one in `kubectl get pods`). The log line says
+    `cert-manager renewed the certificate: restarting in N s to load it (#642)`. With
+    one API replica (the default) that restart is a short API outage at a random time
+    within the hour.
+  - **Pods now stop cleanly.** With TLS on, a pod that is stopped (an upgrade, a node
+    drain, a scale-down) passes the stop signal to the agent or the API, which shut
+    down gracefully instead of being killed at the end of the grace period.
   - With TLS on, the agent's liveness check runs inside its container over TLS. The
     kubelet's built-in gRPC probe cannot do TLS. With TLS off it is unchanged.
   - With `tsmAgent.grpc.tls.enabled: false` (development only), the connection is
     unencrypted as before, but the NetworkPolicy still applies.
+  - **`helm rollback` to a chart revision before this release turns TLS off again and
+    removes the NetworkPolicy.** Roll forward instead where you can.
 - **Where the detail is:** [docs/projects/2026-12-12-agent-grpc-mtls.md](../docs/projects/2026-12-12-agent-grpc-mtls.md)
