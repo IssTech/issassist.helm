@@ -250,3 +250,66 @@ key (aiAnalysis.providers.local.clientTls, its own fsGroup) or the restore-test 
 1000
 {{- end -}}
 {{- end }}
+
+{{/*
+Whether the tsm-agent's gRPC port (50051) runs mutual TLS: "true" or "false"
+(tsmAgent.grpc.tls.enabled, #642). Missing -- an upgrade with --reuse-values carries
+the old values forward, which have no grpc key -- is on, like the default, so the
+upgrade that ships this switches both sides to TLS. Anything but true or false stops
+the render, and so does `tls: false` written as a shorthand: read through
+`default dict`, a bare `false` would silently have meant "on".
+*/}}
+{{- define "issassist.agentGrpcTls" -}}
+{{- $grpc := (.Values.tsmAgent | default dict).grpc -}}
+{{- if kindIs "invalid" $grpc }}{{ $grpc = dict }}{{ end -}}
+{{- if not (kindIs "map" $grpc) -}}
+{{- fail "tsmAgent.grpc must be a map: set tsmAgent.grpc.tls.enabled to true or false" -}}
+{{- end -}}
+{{- $tls := $grpc.tls -}}
+{{- if kindIs "invalid" $tls }}{{ $tls = dict }}{{ end -}}
+{{- if not (kindIs "map" $tls) -}}
+{{- fail "tsmAgent.grpc.tls must be a map: set tsmAgent.grpc.tls.enabled to true or false" -}}
+{{- end -}}
+{{- $enabled := toString $tls.enabled -}}
+{{- if eq $enabled "<nil>" }}{{ $enabled = "true" }}{{ end -}}
+{{- if not (has $enabled (list "true" "false")) -}}
+{{- fail "tsmAgent.grpc.tls.enabled must be true or false" -}}
+{{- end -}}
+{{- $enabled -}}
+{{- end }}
+
+{{/*
+The end of a container's start script when it serves or calls the agent's gRPC with
+mutual TLS (#642): start /entrypoint.sh, and restart the container once cert-manager
+has renewed its certificate.
+
+The process reads its certificate once, from a copy made at start, so a renewal
+(72 h before expiry) would otherwise go unnoticed until the old certificate expired
+and the other side refused it. Every 5 minutes the mounted Secret (a directory
+mount, which Kubernetes updates) is compared with that copy; once it differs, the
+server is stopped after a random wait of up to an hour, so the replicas, which all
+share one Secret, do not restart together. The kubelet starts the container again
+and the start script copies the new certificate. Expect one restart per pod per
+renewal (yearly, global.certDuration).
+
+Follows a line ending in `&& \`: the `true || exit 1` closes that chain.
+dict: mounted -- the certificate in the Secret mount; copy -- the copy read at start.
+*/}}
+{{- define "issassist.certRenewalRestart" -}}
+true || exit 1
+/entrypoint.sh &
+server=$!
+(
+  while sleep 300; do
+    renewed=$(cat {{ .mounted }} 2>/dev/null) || continue
+    if [ -n "$renewed" ] && [ "$renewed" != "$(cat {{ .copy }})" ]; then
+      delay=$((RANDOM % 3600))
+      echo "cert-manager renewed {{ .mounted }}: restarting in ${delay} s to load it (#642)"
+      sleep "$delay"
+      kill -TERM "$server"
+      exit 0
+    fi
+  done
+) &
+wait "$server"
+{{- end }}

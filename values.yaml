@@ -442,6 +442,21 @@ tsmAgent:
     # Define this if type="NodePort":
     # nodePort: 30002
 
+  # The agent's gRPC port, 50051 (#642). Every call into the agent -- including
+  # those that act with the Operations Center's credential -- arrives here.
+  grpc:
+    tls:
+      # Mutual TLS between the API and the agent, with the certificates the chart
+      # already issues from its own CA (cert-manager, templates/certificates/):
+      # the agent refuses a caller without a certificate from that CA, and the API
+      # checks the agent's certificate and its name, "tsm-agent". Turn off only on
+      # a development install; leaving the key out is the same as true.
+      #
+      # Whatever this says, a NetworkPolicy lets only the API pods reach 50051.
+      # Not compatible with sync.useCronJobs (the old CronJobs have no
+      # certificate): the render stops and says so.
+      enabled: true
+
   tasks:
     # Seconds the agent waits for an unresponsive worker before aborting it.
     # A process row whose worker is gone is closed as "unknown" after twice

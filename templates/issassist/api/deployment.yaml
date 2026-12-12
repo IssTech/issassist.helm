@@ -2,6 +2,7 @@
 {{- $llmTls := include "issassist.llmClientTls" . | fromJson }}
 {{- $rtAuto := include "issassist.restoreTestAutoRegister" . | fromJson }}
 {{- $fsGroup := include "issassist.apiFsGroup" . }}
+{{- $grpcTls := eq (include "issassist.agentGrpcTls" .) "true" }}
 {{- /* The CA bundle for the public-URL self-check (IA-0007 #372). Defaulted here, not
      only in values.yaml: an upgrade with --reuse-values keeps the old release's values,
      which have no api.publicUrlCheck at all. */}}
@@ -26,6 +27,10 @@ spec:
         checksum/ai-analysis: {{ include (print $.Template.BasePath "/issassist/api/ai-analysis-configmap.yaml") . | sha256sum }}
         # Restart on a change to api.avepoint.allowedHosts: env is read once, at start.
         checksum/avepoint: {{ include (print $.Template.BasePath "/issassist/api/avepoint-configmap.yaml") . | sha256sum }}
+        # Restart on a change to tsmAgent.grpc.tls.enabled (#642): config.toml is a
+        # subPath mount. The agent carries the same annotation, so one `helm upgrade`
+        # rolls both sides.
+        checksum/agent-grpc-tls: {{ printf "agent-grpc-tls=%v" $grpcTls | sha256sum }}
         {{- if $rtAuto.secretName }}
         # Restart on a change to restoreTests.autoRegisterCluster or the ServiceAccount:
         # the key is registered at start. Only with autoRegister on, so an installation
@@ -77,7 +82,12 @@ spec:
               chown -R issassist:issassist /app/data/cert && \
               chmod 755 -R /app/data/cert && \
               chmod 600 /app/data/cert/api.key && \
+              {{- if $grpcTls }}
+              {{- /* The API's certificate is its client certificate to the agent (#642). */}}
+              {{- include "issassist.certRenewalRestart" (dict "mounted" "/mnt/certs/tls.crt" "copy" "/app/data/cert/api.crt") | nindent 14 }}
+              {{- else }}
               /entrypoint.sh
+              {{- end }}
           # The first start runs every database migration, which can take
           # minutes. Without a startup probe the liveness probe killed the API
           # mid-migration after 30 s, and each restart began again and threw

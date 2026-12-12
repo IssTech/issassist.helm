@@ -28,7 +28,8 @@ data:
     # authentication, between the server and its clients.
     # Default:
     # tls = false
-    tls = false
+    # tsmAgent.grpc.tls.enabled (#642): mutual TLS, on by default.
+    tls = {{ include "issassist.agentGrpcTls" . }}
 
     # A certificate belonging to a certificate authority (CA) that verifies the
     # server certificate.
