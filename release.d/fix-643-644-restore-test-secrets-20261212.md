@@ -22,12 +22,14 @@ date: 2026/12/12
   - a Secret `isstech-repository-auth`, rendered from `imageCredentials`;
   - a Role and RoleBinding `sp-restore-test-secrets` that let the `tsm-agent`
     ServiceAccount create and delete Secrets there, and nothing else. It cannot read or
-    list them through the Kubernetes API; as before, it can create pods there, and a pod
-    can mount any Secret of its namespace.
+    list them through the Kubernetes API.
 - **What changed for them:**
+  - **After upgrading, set a new password for each restore-test proxy node on the
+    Storage Protect server and enter it again in IssAssist.** This release changes how
+    the password is stored; a fresh password makes sure only the new form is in use.
   - **If you use `imageCredentials.existingSecret`, create a Secret of the same name in
     `sp-restore-tests` too:**
-    `kubectl -n sp-restore-tests create secret docker-registry <name> --docker-server=ghcr.io --docker-username=<user> --docker-password=<token with read:packages>`.
+    `kubectl -n sp-restore-tests create secret generic <name> --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson=<path to a Docker config.json for ghcr.io>`.
     Without it, restore test pods fail with `ImagePullBackOff`. The same applies to a
     name set in `tsmAgent.restoreTests.imagePullSecret`. With the chart's own
     `imageCredentials`, nothing needs doing.
