@@ -250,5 +250,29 @@ if grep -qF 'e.code() == grpc.StatusCode.UNAUTHENTICATED' <<<"$probe" \
   ok "agent probe: the agent's fixed refusal counts as alive, nothing else does"
 else bad "agent probe: the agent's fixed refusal counts as alive, nothing else does"; fi
 
+# NOTES.txt warns when the agent image is not this chart's release: an agent image
+# from before #646 does not apply allowedClients. `helm template` does not render
+# NOTES, so a client-side dry run (no cluster needed) does. $@: helm args.
+notes() { KUBECONFIG=/dev/null helm install t . --dry-run=client "$@" 2>&1 | sed -n '/^NOTES:/,$p'; }
+app=$(sed -n 's/^appVersion: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' Chart.yaml)
+img=ghcr.io/isstech/issassist-tsm-agent
+warn='is not tagged with this chart.s'
+check_notes() {  # check_notes <description> <warn|quiet> -- helm args...
+  local what=$1 want=$2; shift 3
+  local out; out=$(notes "$@")
+  if ! grep -q '^NOTES:' <<<"$out"; then bad "$what: NOTES rendered"; return; fi
+  if grep -q "$warn" <<<"$out"; then got=warn; else got=quiet; fi
+  if [ "$got" = "$want" ]; then ok "$what: NOTES $want"; else bad "$what: NOTES $want (got $got)"; fi
+}
+check_notes "default image"                     quiet -- 
+check_notes "image tag = appVersion"            quiet -- --set "tsmAgent.image=$img:$app"
+check_notes "image tag = appVersion-build"      quiet -- --set "tsmAgent.image=$img:$app-262"
+check_notes "older image"                       warn  -- --set "tsmAgent.image=$img:1.4.2"
+check_notes "older image, registry with port"   warn  -- --set "tsmAgent.image=reg.local:5000/isstech/issassist-tsm-agent:1.4.2"
+check_notes "no tag"                            warn  -- --set "tsmAgent.image=$img"
+check_notes "digest (cannot be checked)"        warn  -- --set "tsmAgent.image=$img@sha256:0000"
+check_notes "older image, TLS off"              quiet -- --set "tsmAgent.image=$img:1.4.2" --set tsmAgent.grpc.tls.enabled=false
+check_notes "older image, agent off"            quiet -- --set "tsmAgent.image=$img:1.4.2" --set tsmAgent.enabled=false
+
 [ "$fail" = 0 ] && echo "all checks passed"
 exit "$fail"

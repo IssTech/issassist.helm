@@ -31,6 +31,14 @@ date: 2026/12/13
   - The agent's liveness check runs with the agent's own certificate. The agent refuses
     it like any other caller, and the check counts exactly that answer as alive.
   - **Install the chart and the agent image of the same release together.** The agent
-    of this release does not start with TLS on unless the chart gives it the list.
+    of this release does not start with TLS on unless the chart gives it the list, and
+    an agent image from an earlier release does not apply the list. **The install and
+    upgrade notes (`helm install`/`helm upgrade` output) now print a WARNING when
+    `tsmAgent.image` is not tagged with the chart's release** (`appVersion`, with or
+    without a `-<build>` suffix; a digest cannot be checked and also warns). At start the
+    agent logs `Answering only clients whose certificate names one of: …`.
+  - A request from the API that the agent cannot decode now gets `INVALID_ARGUMENT`,
+    `malformed request`. The first refusal warning after a quiet minute says how many
+    refusals of that certificate were not logged: `(N more since the last line)`.
   - With `tsmAgent.grpc.tls.enabled: false` (development only) nothing changes.
 - **Where the detail is:** [docs/projects/2026-12-13-agent-allowed-clients.md](../docs/projects/2026-12-13-agent-allowed-clients.md)

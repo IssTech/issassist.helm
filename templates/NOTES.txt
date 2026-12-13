@@ -15,3 +15,20 @@ PgAdmin:{{ " " }}{{- template "webGUIOrigin" . }}{{ .Values.global.basePath }}/p
 The username is "admin" and the password can be fetched by running:
 
 kubectl get secrets admin-auth -n {{ .Release.Namespace }} -o jsonpath='{.data.password}' | base64 -d
+{{- if and .Values.tsmAgent.enabled (eq (include "issassist.agentGrpcTls" .) "true") }}
+{{- $image := toString .Values.tsmAgent.image }}
+{{- $tag := "" }}
+{{- if not (contains "@" $image) }}
+{{- $last := last (splitList "/" $image) }}
+{{- if contains ":" $last }}{{ $tag = last (splitList ":" $last) }}{{ end }}
+{{- end }}
+{{- $release := first (splitList "-" $tag) }}
+{{- if ne $release (toString .Chart.AppVersion) }}
+
+WARNING: the IBM Storage Protect agent image ({{ $image }}) is not tagged with this chart's
+release ({{ .Chart.AppVersion }}). tsmAgent.grpc.allowedClients (#646) takes effect
+only with the agent image of the same release. Set tsmAgent.image to the tag this
+chart ships, or check that the agent logs "Answering only clients whose certificate
+names one of" at start.
+{{- end }}
+{{- end }}
