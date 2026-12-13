@@ -252,15 +252,25 @@ else bad "agent probe: the agent's fixed refusal counts as alive, nothing else d
 
 # NOTES.txt warns when the agent image is not this chart's release: an agent image
 # from before #646 does not apply allowedClients. `helm template` does not render
-# NOTES, so a client-side dry run (no cluster needed) does. $@: helm args.
-notes() { KUBECONFIG=/dev/null helm install t . --dry-run=client "$@" 2>&1 | sed -n '/^NOTES:/,$p'; }
+# NOTES.txt, and `helm install --dry-run` needs a cluster with Helm 3, so the warning
+# is the helper issassist.agentImageReleaseWarning, rendered here through a probe
+# template in a throwaway copy of the chart. $@: helm args.
+if grep -qF 'include "issassist.agentImageReleaseWarning" .' templates/NOTES.txt; then
+  ok "NOTES.txt prints issassist.agentImageReleaseWarning"
+else bad "NOTES.txt prints issassist.agentImageReleaseWarning"; fi
+notes_dir=$(mktemp -d)
+trap 'rm -rf "$notes_dir"' EXIT
+cp -r . "$notes_dir/chart"
+printf '%s\n' '# {{ include "issassist.agentImageReleaseWarning" . | replace "\n" " " }}' \
+  > "$notes_dir/chart/templates/zz-notes-probe.yaml"
+notes() { helm template t "$notes_dir/chart" --show-only templates/zz-notes-probe.yaml "$@" 2>&1; }
 app=$(sed -n 's/^appVersion: *"\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' Chart.yaml)
 img=ghcr.io/isstech/issassist-tsm-agent
 warn='is not tagged with this chart.s'
 check_notes() {  # check_notes <description> <warn|quiet> -- helm args...
   local what=$1 want=$2; shift 3
   local out; out=$(notes "$@")
-  if ! grep -q '^NOTES:' <<<"$out"; then bad "$what: NOTES rendered"; return; fi
+  if ! grep -q '^# ' <<<"$out"; then bad "$what: NOTES rendered"; echo "$out" | head -3; return; fi
   if grep -q "$warn" <<<"$out"; then got=warn; else got=quiet; fi
   if [ "$got" = "$want" ]; then ok "$what: NOTES $want"; else bad "$what: NOTES $want (got $got)"; fi
 }

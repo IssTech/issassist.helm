@@ -359,6 +359,32 @@ never renders one.
 {{- end }}
 
 {{/*
+A warning for NOTES.txt (#646): the agent image is not tagged with this chart's
+release (appVersion; a "-<build>" suffix is ignored). tsmAgent.grpc.allowedClients
+takes effect only with the agent image of the same release. A digest or a missing
+tag cannot be checked, and warns too. Empty when the agent or TLS is off.
+*/}}
+{{- define "issassist.agentImageReleaseWarning" -}}
+{{- if and .Values.tsmAgent.enabled (eq (include "issassist.agentGrpcTls" .) "true") }}
+{{- $image := toString .Values.tsmAgent.image }}
+{{- $tag := "" }}
+{{- if not (contains "@" $image) }}
+{{- $last := last (splitList "/" $image) }}
+{{- if contains ":" $last }}{{ $tag = last (splitList ":" $last) }}{{ end }}
+{{- end }}
+{{- $release := first (splitList "-" $tag) }}
+{{- if ne $release (toString .Chart.AppVersion) }}
+
+WARNING: the IBM Storage Protect agent image ({{ $image }}) is not tagged with this chart's
+release ({{ .Chart.AppVersion }}). tsmAgent.grpc.allowedClients (#646) takes effect
+only with the agent image of the same release. Set tsmAgent.image to the tag this
+chart ships, or check that the agent logs "Answering only clients whose certificate
+names one of" at start.
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
 The end of a container's start script when it serves or calls the agent's gRPC with
 mutual TLS (#642): start /entrypoint.sh, and restart the container once cert-manager
 has renewed its certificate.
