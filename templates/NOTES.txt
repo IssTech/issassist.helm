@@ -15,3 +15,4 @@ PgAdmin:{{ " " }}{{- template "webGUIOrigin" . }}{{ .Values.global.basePath }}/p
 The username is "admin" and the password can be fetched by running:
 
 kubectl get secrets admin-auth -n {{ .Release.Namespace }} -o jsonpath='{.data.password}' | base64 -d
+{{- include "issassist.agentImageReleaseWarning" . }}

@@ -40,10 +40,9 @@ date: 2026/12/12
   - `tsmAgent.grpc.tls.enabled` must be `true` or `false`. A typo, or `tls: false`
     written without `enabled`, stops the render with a message. It is not guessed.
   - **Anything else that called the agent directly is refused now**, for example a
-    tool on a laptop through a `NodePort` (`tsmAgent.service.type`). `kubectl
-    port-forward` and `kubectl exec` still work. Run the agent's command-line client
-    inside an agent pod with its own certificate:
-    `tsm-agent-cli --ca /app/data/cert/issassist-ca.crt -c /app/data/cert/tsm-agent.crt -p /app/data/cert/tsm-agent.key -H localhost <command>`.
+    tool on a laptop through a `NodePort` (`tsmAgent.service.type`). With #646 (same release) the
+    agent answers only the API's certificate, so the agent's command-line client
+    cannot call an agent that runs TLS.
   - **Certificates renew without anyone doing anything.** cert-manager renews both
     certificates 72 hours before they expire (yearly by default,
     `global.certDuration`). Each API and agent container notices within five minutes,

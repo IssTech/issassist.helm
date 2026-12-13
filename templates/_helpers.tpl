@@ -318,6 +318,73 @@ the render, and so does `tls: false` written as a shorthand: read through
 {{- end }}
 
 {{/*
+The API's names in its certificate (#646), as a JSON list: the API Service's short
+name and its names inside the cluster. `api-cert` carries these plus "localhost", and
+the agent's allow-list is drawn from the same list, so the two cannot drift apart.
+"localhost" is left out here on purpose: every certificate the chart issues carries
+it, so it cannot identify the API.
+*/}}
+{{- define "issassist.apiCertNames" -}}
+{{- $ns := .Release.Namespace -}}
+{{- list "api" (printf "api.%s.svc" $ns) (printf "api.%s.svc.cluster.local" $ns) | toJson -}}
+{{- end }}
+
+{{/*
+The certificate names the tsm-agent answers on its gRPC port, as a JSON list
+(tsmAgent.grpc.allowedClients, #646). Empty or missing (an upgrade with
+--reuse-values from a chart without the key) is the API's own names. A list given
+in values may only narrow that: every name must be one of the API's certificate
+names, or the render stops. The agent refuses to start with an empty list, and this
+never renders one.
+*/}}
+{{- define "issassist.agentAllowedClients" -}}
+{{- $apiNames := include "issassist.apiCertNames" . | fromJsonArray -}}
+{{- $grpc := (.Values.tsmAgent | default dict).grpc -}}
+{{- $given := list -}}
+{{- if kindIs "map" $grpc }}{{ $given = $grpc.allowedClients }}{{ end -}}
+{{- if kindIs "invalid" $given }}{{ $given = list }}{{ end -}}
+{{- if not (kindIs "slice" $given) -}}
+{{- fail "tsmAgent.grpc.allowedClients must be a list of names (empty: the API's own names)" -}}
+{{- end -}}
+{{- if not $given -}}
+{{- $apiNames | toJson -}}
+{{- else -}}
+{{- range $given -}}
+{{- if not (has (toString .) $apiNames) -}}
+{{- fail (printf "tsmAgent.grpc.allowedClients: every name must be one of the API certificate's names: %s" (join ", " $apiNames)) -}}
+{{- end -}}
+{{- end -}}
+{{- $given | uniq | toJson -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+A warning for NOTES.txt (#646): the agent image is not tagged with this chart's
+release (appVersion; a "-<build>" suffix is ignored). tsmAgent.grpc.allowedClients
+takes effect only with the agent image of the same release. A digest or a missing
+tag cannot be checked, and warns too. Empty when the agent or TLS is off.
+*/}}
+{{- define "issassist.agentImageReleaseWarning" -}}
+{{- if and .Values.tsmAgent.enabled (eq (include "issassist.agentGrpcTls" .) "true") }}
+{{- $image := toString .Values.tsmAgent.image }}
+{{- $tag := "" }}
+{{- if not (contains "@" $image) }}
+{{- $last := last (splitList "/" $image) }}
+{{- if contains ":" $last }}{{ $tag = last (splitList ":" $last) }}{{ end }}
+{{- end }}
+{{- $release := first (splitList "-" $tag) }}
+{{- if ne $release (toString .Chart.AppVersion) }}
+
+WARNING: the IBM Storage Protect agent image ({{ $image }}) is not tagged with this chart's
+release ({{ .Chart.AppVersion }}). tsmAgent.grpc.allowedClients (#646) takes effect
+only with the agent image of the same release. Set tsmAgent.image to the tag this
+chart ships, or check that the agent logs "Answering only clients whose certificate
+names one of" at start.
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
 The end of a container's start script when it serves or calls the agent's gRPC with
 mutual TLS (#642): start /entrypoint.sh, and restart the container once cert-manager
 has renewed its certificate.
