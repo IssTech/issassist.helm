@@ -14,7 +14,10 @@ spec:
   - digital signature
   - data encipherment
   dnsNames:
-    - "api"
+    # The API's names (issassist.apiCertNames); the agent answers only these (#646).
+    {{- range (include "issassist.apiCertNames" . | fromJsonArray) }}
+    - {{ . | quote }}
+    {{- end }}
     - "localhost"
   subject:
     organizations:

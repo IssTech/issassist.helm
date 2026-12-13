@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Render checks for the tsm-agent's gRPC port (#642): mutual TLS between the API and
 # the agent (tsmAgent.grpc.tls.enabled, on by default), the ingress NetworkPolicy that
-# lets only the API reach port 50051, and the restart on certificate renewal.
+# lets only the API reach port 50051, and the restart on certificate renewal; and the
+# names the agent answers (tsmAgent.grpc.allowedClients, #646).
 # Run from the chart root:
 #   bash scripts/check_agent_grpc_mtls_render.sh
 set -u
@@ -182,6 +183,72 @@ done
 probe_off=$(render --show-only "$agent" --set tsmAgent.grpc.tls.enabled=false | sed -n '/livenessProbe:/,/timeoutSeconds:/p')
 if grep -qE '^ +grpc:$' <<<"$probe_off" && ! grep -q 'exec:' <<<"$probe_off"; then
   ok "agent, TLS off: the kubelet's gRPC probe as before"; else bad "agent, TLS off: the kubelet's gRPC probe as before"; fi
+
+# --- The names the agent answers (#646) ----------------------------------------------
+# allowed_client_names in the agent's config, one name per line. $@: helm args.
+allowed() {
+  render --show-only templates/issassist/tsm-agent/configmap.yaml "$@" \
+    | sed -n 's/^    allowed_client_names = \[\(.*\)\]$/\1/p' | tr ',' '\n' | tr -d '" '
+}
+# api-cert's dnsNames, one per line. $@: helm args.
+api_cert_names() {
+  render --show-only templates/certificates/api.yaml "$@" \
+    | sed -n '/^  dnsNames:/,/^  [a-z]/p' | sed -n 's/^    - "\(.*\)"$/\1/p'
+}
+check_allowed() {  # check_allowed <description> <expected, space-separated> -- helm args...
+  local what=$1 want=$2; shift 3
+  local got names missing=""
+  got=$(allowed "$@" | tr '\n' ' ' | sed 's/ $//')
+  if [ "$got" = "$want" ]; then ok "$what: allowed_client_names = $want"
+  else bad "$what: allowed_client_names = $want (got '${got}')"; fi
+  names=$(api_cert_names "$@")
+  for n in $got; do grep -qxF -- "$n" <<<"$names" || missing="$missing $n"; done
+  if [ -n "$got" ] && [ -z "$missing" ]; then ok "$what: every allowed name is in api-cert's dnsNames"
+  else bad "$what: every allowed name is in api-cert's dnsNames (not there:${missing:- the list is empty})"; fi
+  if grep -qxF localhost <<<"$(allowed "$@")"; then bad "$what: localhost is never an allowed name"
+  else ok "$what: localhost is never an allowed name"; fi
+}
+check_allowed "default"            "api api.issassist.svc api.issassist.svc.cluster.local" -- -n issassist
+check_allowed "another namespace"  "api api.backup.svc api.backup.svc.cluster.local" -- -n backup
+check_allowed "allowedClients gone (older release)" "api api.issassist.svc api.issassist.svc.cluster.local" -- \
+  -n issassist --set tsmAgent.grpc.allowedClients=null
+check_allowed "grpc gone (older release)" "api api.issassist.svc api.issassist.svc.cluster.local" -- \
+  -n issassist --set tsmAgent.grpc=null
+check_allowed "narrowed to the short name" "api" -- -n issassist --set 'tsmAgent.grpc.allowedClients={api}'
+check_allowed "narrowed to the long name" "api.issassist.svc.cluster.local" -- \
+  -n issassist --set 'tsmAgent.grpc.allowedClients={api.issassist.svc.cluster.local}'
+# TLS off (the only way the old sync CronJobs run): the agent ignores the list, and it
+# still renders, so turning TLS back on needs nothing else.
+check_allowed "TLS off, useCronJobs" "api api.issassist.svc api.issassist.svc.cluster.local" -- \
+  -n issassist --set tsmAgent.sync.useCronJobs=true --set tsmAgent.grpc.tls.enabled=false
+# The list can only narrow: any name api-cert does not carry stops the render.
+msg='tsmAgent.grpc.allowedClients: every name must be one of the API'
+for name in tsm-agent localhost api-postgres '*.issassist.svc' api.other.svc API; do
+  expect "allowedClients {$name} stops the render" "$msg" -- -n issassist --set-string "tsmAgent.grpc.allowedClients[0]=$name"
+done
+expect "allowedClients as a string stops the render" 'tsmAgent.grpc.allowedClients must be a list' -- \
+  --set-string tsmAgent.grpc.allowedClients=api
+# No other certificate the chart issues carries an allowed name (every option on):
+# `secretName dnsName` for every Certificate, then the ones naming the API.
+all_certs=$(render -n issassist -f ci/all-optional-values.yaml \
+  --set-string "aiAnalysis.providers.local.ownInfrastructureUntil=$(date -u -d '+30 days' +%Y/%m/%d)" | awk '
+  /^---/ { cert=0; sec=""; dns=0; next }
+  /^kind: Certificate$/ { cert=1 }
+  cert && /^  secretName: / { sec=$2 }
+  cert && /^  dnsNames:/ { dns=1; next }
+  cert && dns && /^    - / { gsub(/"/, "", $2); print sec, $2; next }
+  dns && !/^    / { dns=0 }')
+holders=$(while read -r n; do awk -v n="$n" '$2 == n { print $1 }' <<<"$all_certs"; done \
+  < <(allowed -n issassist) | sort -u | tr '\n' ' ' | sed 's/ $//')
+if [ "$holders" = "api-cert" ]; then ok "only api-cert carries an allowed name"
+else bad "only api-cert carries an allowed name (found: ${holders:-nothing})"; fi
+# The probe uses the agent's own certificate, which the agent refuses: only that exact
+# refusal counts as alive.
+probe=$(render --show-only "$agent" | sed -n '/livenessProbe:/,/timeoutSeconds:/p')
+if grep -qF 'e.code() == grpc.StatusCode.UNAUTHENTICATED' <<<"$probe" \
+   && grep -qF 'e.details() == "client not allowed")' <<<"$probe"; then
+  ok "agent probe: the agent's fixed refusal counts as alive, nothing else does"
+else bad "agent probe: the agent's fixed refusal counts as alive, nothing else does"; fi
 
 [ "$fail" = 0 ] && echo "all checks passed"
 exit "$fail"

@@ -49,6 +49,11 @@ data:
     # server_pkey_path =
     server_pkey_path = "cert/tsm-agent.key"
 
+    # With TLS on, the agent answers only a client whose certificate carries one of
+    # these DNS names. tsmAgent.grpc.allowedClients (#646); empty in values means the
+    # API's own names, the ones api-cert carries.
+    allowed_client_names = {{ include "issassist.agentAllowedClients" . }}
+
     # The public IP address of the server. This does not affect connectivity at all
     # from clients to the server. It is merely used to inform clients to set a
     # firewall rule to allow the server to establish connections to their services,

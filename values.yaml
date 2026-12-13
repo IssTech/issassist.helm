@@ -455,6 +455,11 @@ tsmAgent:
       # Not compatible with sync.useCronJobs (the old CronJobs have no
       # certificate): the render stops and says so.
       enabled: true
+    # With TLS on, the certificate names the agent answers (#646). Leave it empty:
+    # the chart fills in the API's own names, the ones in its certificate
+    # (api-cert). A list here may only narrow that; any other name stops the
+    # render. There is no setting that turns the check off.
+    allowedClients: []
 
   tasks:
     # Seconds the agent waits for an unresponsive worker before aborting it.

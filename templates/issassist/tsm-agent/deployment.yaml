@@ -60,6 +60,10 @@ spec:
             # The kubelet's own gRPC probe cannot speak TLS (#642), so the same health
             # check runs inside the container, over mutual TLS to localhost with the
             # agent's own certificate (it carries "localhost" and client auth).
+            # The agent answers only the API's certificate (#646), so it answers this
+            # check with its fixed refusal, which counts as alive: the port is open,
+            # the TLS handshake succeeded and the server replied. A failed handshake,
+            # a closed port or no reply within the timeout still fails the probe.
             exec:
               command:
                 - python
@@ -69,9 +73,14 @@ spec:
                   from grpc_health.v1 import health_pb2 as h, health_pb2_grpc as g
                   ca, crt, key = (open(p, "rb").read() for p in sys.argv[1:4])
                   creds = grpc.ssl_channel_credentials(ca, key, crt)
-                  with grpc.secure_channel("localhost:50051", creds) as ch:
-                      r = g.HealthStub(ch).Check(h.HealthCheckRequest(), timeout=50)
-                  sys.exit(0 if r.status == h.HealthCheckResponse.SERVING else 1)
+                  try:
+                      with grpc.secure_channel("localhost:50051", creds) as ch:
+                          r = g.HealthStub(ch).Check(h.HealthCheckRequest(), timeout=50)
+                      ok = r.status == h.HealthCheckResponse.SERVING
+                  except grpc.RpcError as e:
+                      ok = (e.code() == grpc.StatusCode.UNAUTHENTICATED
+                            and e.details() == "client not allowed")
+                  sys.exit(0 if ok else 1)
                 - /app/data/cert/issassist-ca.crt
                 - /app/data/cert/tsm-agent.crt
                 - /app/data/cert/tsm-agent.key
