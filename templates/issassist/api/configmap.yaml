@@ -155,7 +155,9 @@ data:
     # Enable TLS for the connection with the IssAssist TSM agent.
     # Default:
     # tls = true
-    tls = false
+    # tsmAgent.grpc.tls.enabled (#642): mutual TLS, on by default. The agent's
+    # certificate is checked against the CA below and against `host`.
+    tls = {{ include "issassist.agentGrpcTls" . }}
 
     # A certificate belonging to a certificate authority (CA) which is recognized by
     # the TSM agent and which verifies `tsm_agent.client_cert_path`.

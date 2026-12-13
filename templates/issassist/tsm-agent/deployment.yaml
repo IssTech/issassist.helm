@@ -1,4 +1,5 @@
 {{ if .Values.tsmAgent.enabled }}
+{{- $grpcTls := eq (include "issassist.agentGrpcTls" .) "true" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -13,6 +14,10 @@ spec:
       annotations:
         # Restart on a change to logging.*: env is read once, at start.
         checksum/logging: {{ include (print $.Template.BasePath "/issassist/logging-configmap.yaml") . | sha256sum }}
+        # Restart on a change to tsmAgent.grpc.tls.enabled (#642): config.toml is a
+        # subPath mount, which never sees a ConfigMap update. The API carries the same
+        # annotation, so one `helm upgrade` rolls both sides.
+        checksum/agent-grpc-tls: {{ printf "agent-grpc-tls=%v" $grpcTls | sha256sum }}
       labels:
        app.kubernetes.io/name: tsm-agent
     spec:
@@ -45,10 +50,36 @@ spec:
               chmod 600 /app/data/cert/tsm-agent.key && \
               chmod 600 /app/data/messaging.key && \
               export IA_K8S_AUTH_TOKEN=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token) && \
+              {{- if $grpcTls }}
+              {{- include "issassist.certRenewalRestart" (dict "mounted" "/mnt/certs/tls.crt" "copy" "/app/data/cert/tsm-agent.crt") | nindent 14 }}
+              {{- else }}
               /entrypoint.sh
+              {{- end }}
           livenessProbe:
+            {{- if $grpcTls }}
+            # The kubelet's own gRPC probe cannot speak TLS (#642), so the same health
+            # check runs inside the container, over mutual TLS to localhost with the
+            # agent's own certificate (it carries "localhost" and client auth).
+            exec:
+              command:
+                - python
+                - -c
+                - |
+                  import sys, grpc
+                  from grpc_health.v1 import health_pb2 as h, health_pb2_grpc as g
+                  ca, crt, key = (open(p, "rb").read() for p in sys.argv[1:4])
+                  creds = grpc.ssl_channel_credentials(ca, key, crt)
+                  with grpc.secure_channel("localhost:50051", creds) as ch:
+                      r = g.HealthStub(ch).Check(h.HealthCheckRequest(), timeout=50)
+                  sys.exit(0 if r.status == h.HealthCheckResponse.SERVING else 1)
+                - /app/data/cert/issassist-ca.crt
+                - /app/data/cert/tsm-agent.crt
+                - /app/data/cert/tsm-agent.key
+            periodSeconds: 30
+            {{- else }}
             grpc:
               port: 50051
+            {{- end }}
             initialDelaySeconds: 30
             timeoutSeconds: 60
           envFrom:

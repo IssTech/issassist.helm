@@ -7,7 +7,15 @@
   Gated on the new key rather than on the existing `enabled` flags on purpose:
   `helm upgrade --reuse-values` carries an installation's old values forward, and
   those say enabled: true. A key that did not exist before cannot.
+
+  They call the agent without a client certificate, so with the agent's mutual TLS
+  on (tsmAgent.grpc.tls.enabled, #642, the default) they could only fail every run:
+  the render stops instead. Their pods carry `app.kubernetes.io/component:
+  tsm-agent-sync`, which the agent's NetworkPolicy lets in.
 */}}
+{{- if and .Values.tsmAgent.sync.useCronJobs .Values.tsmAgent.enabled (eq (include "issassist.agentGrpcTls" .) "true") }}
+{{- fail "tsmAgent.sync.useCronJobs cannot be used with tsmAgent.grpc.tls.enabled (the CronJobs have no client certificate): turn useCronJobs off and use the scheduled jobs in IssAssist, or set tsmAgent.grpc.tls.enabled=false" }}
+{{- end }}
 {{- if and .Values.tsmAgent.sync.useCronJobs .Values.tsmAgent.sync.operationsCenters .Values.tsmAgent.enabled }}
 apiVersion: batch/v1
 kind: CronJob
@@ -24,6 +32,9 @@ spec:
   jobTemplate:
     spec:
       template:
+        metadata:
+          labels:
+            app.kubernetes.io/component: tsm-agent-sync
         spec:
           # Required: the tsmAgent image lives in the private ghcr.io/isstech
           # registry. Without this, the kubelet falls back to an anonymous pull
@@ -61,6 +72,9 @@ spec:
   jobTemplate:
     spec:
       template:
+        metadata:
+          labels:
+            app.kubernetes.io/component: tsm-agent-sync
         spec:
           # Required: the tsmAgent image lives in the private ghcr.io/isstech
           # registry. Without this, the kubelet falls back to an anonymous pull
