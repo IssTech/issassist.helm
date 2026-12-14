@@ -24,9 +24,10 @@ date: 2026/12/12
     ServiceAccount create and delete Secrets there, and nothing else. It cannot read or
     list them through the Kubernetes API.
 - **What changed for them:**
-  - **After upgrading, set a new password for each restore-test proxy node on the
-    Storage Protect server and enter it again in IssAssist.** This release changes how
-    the password is stored; a fresh password makes sure only the new form is in use.
+  - **Nothing to do for the proxy node password.** Each restore test registers its own
+    temporary proxy node with a fresh random password and removes it when the test
+    ends; a test interrupted by the upgrade is cleaned up the same way. The next run
+    gets a new node and a new password, stored in the new form.
   - **If you use `imageCredentials.existingSecret`, create a Secret of the same name in
     `sp-restore-tests` too:**
     `kubectl -n sp-restore-tests create secret generic <name> --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson=<path to a Docker config.json for ghcr.io>`.
