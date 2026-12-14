@@ -60,6 +60,25 @@ to "" is refused.
 {{- end }}
 
 {{/*
+A managed-key time limit in seconds (imageCredentials.managedTimeouts.<key>), as a
+string, or the default when unset. Fails the render for anything but a positive number
+up to the maximum; the API applies the same limits.
+Call with (list . "<key>" <default> <max>).
+*/}}
+{{- define "issassist.managedTimeout" -}}
+{{- $root := index . 0 -}}{{- $key := index . 1 -}}{{- $default := index . 2 -}}{{- $max := index . 3 -}}
+{{- $timeouts := (($root.Values.imageCredentials | default dict).managedTimeouts) | default dict -}}
+{{- $value := $default -}}
+{{- if and (hasKey $timeouts $key) (not (kindIs "invalid" (index $timeouts $key))) -}}
+{{- $value = toString (index $timeouts $key) -}}
+{{- end -}}
+{{- if or (not (regexMatch "^[0-9]+(\\.[0-9]+)?$" $value)) (le (float64 $value) 0.0) (gt (float64 $value) (float64 $max)) -}}
+{{- fail (printf "imageCredentials.managedTimeouts.%s must be a number of seconds above 0 and at most %v" $key $max) -}}
+{{- end -}}
+{{- $value -}}
+{{- end }}
+
+{{/*
 Whether the managed pull Secret is also rendered in sp-restore-tests: where the chart
 renders the restore-test RBAC (templates/issassist/tsm-agent/restore-tests.yaml).
 "true" or "".

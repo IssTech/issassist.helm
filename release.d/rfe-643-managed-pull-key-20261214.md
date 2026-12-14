@@ -23,6 +23,11 @@ date: 2026/12/14
     `IA_REGISTRY_CREDENTIAL_NAMESPACES` and `IA_REGISTRY_CREDENTIAL_REGISTRY` on the API, and
     `IA_K8S_RESTORE_TEST_MANAGED_PULL_SECRET` on the TSM agent, so restore-test pods list
     both pull Secrets in the same order.
+- `imageCredentials.managedTimeouts.requestSeconds` (default 30, at most 600) and
+  `.installSeconds` (default 210, at most 3600), new: time limits for writing the key,
+  passed to the API as `IA_REGISTRY_CREDENTIAL_REQUEST_TIMEOUT` and
+  `IA_REGISTRY_CREDENTIAL_INSTALL_TIMEOUT`. Any other value stops the render with a
+  message.
 - `imageCredentials.managedRegistry` (new, default `registry.isstech.io`): the registry
   host the managed key is for. The API accepts a key only for this host. A value that is
   not a lowercase hostname[:port] stops the render with a message.
@@ -30,15 +35,25 @@ date: 2026/12/14
   - **New default: the Secret, Role and RoleBinding above appear on upgrade.** Set
     `imageCredentials.managedByIssTech: false` to render none of it; only your own pull
     Secret is used then.
+  - The chart creates the Secret **once**, empty, when it does not exist yet (a
+    pre-install/pre-upgrade hook). `helm upgrade` and `helm rollback` never change it,
+    and the key the API writes is never part of the Helm release history.
+  - **`helm uninstall` leaves the Secret**, and so does switching
+    `managedByIssTech` to `false`. To remove it:
+    `kubectl -n <namespace> delete secret isstech-managed-pull` (and the same in
+    `sp-restore-tests` where it exists).
   - **Nothing is delivered until IssTech's registry is live.** Until then the Secret stays
     empty (`{"auths":{}}`), which is harmless: the kubelet uses your own credential. No
     image reference changes in this release.
   - **Upgrade the chart and the API together (same release).** An older API never fills
     the Secret; a newer API with an older chart has no Secret to write to and reports that
     in the notification bell.
-  - `helm upgrade` keeps what the API wrote: the chart reads the Secret back with `lookup`.
-    Where Helm cannot read the cluster (a GitOps renderer, a client-side dry run) the Secret
-    renders empty, and the API writes the key again at the next daily exchange.
+  - `helm template` and a client-side `--dry-run` cannot see the cluster, so they show the
+    Secret as for a first install; a real install or upgrade (and `--dry-run=server`)
+    leaves it out when it exists. **GitOps tools that apply Helm hooks on every sync**
+    (for example Argo CD, which runs them as PreSync hooks) would reset the Secret to empty
+    each sync; the API writes the key again at the next daily exchange. Exclude the Secret
+    from such syncs, or create it once yourself and leave it to the API.
   - `imageCredentials.existingSecret: isstech-managed-pull` is refused: that name belongs
     to the managed Secret.
   - On a shared cluster without cluster-scoped objects (`clusterScoped.create: false`) the

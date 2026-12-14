@@ -189,6 +189,11 @@ spec:
             # The only registry a delivered key is accepted for; any other is refused.
             - name: IA_REGISTRY_CREDENTIAL_REGISTRY
               value: {{ include "issassist.managedRegistry" . | quote }}
+            # Time limits for writing the key (imageCredentials.managedTimeouts).
+            - name: IA_REGISTRY_CREDENTIAL_REQUEST_TIMEOUT
+              value: {{ include "issassist.managedTimeout" (list . "requestSeconds" "30" 600) | quote }}
+            - name: IA_REGISTRY_CREDENTIAL_INSTALL_TIMEOUT
+              value: {{ include "issassist.managedTimeout" (list . "installSeconds" "210" 3600) | quote }}
             {{- end }}
             # Whether IssAssist Preview (the 2.0 features) may be turned on at all.
             # The operator's switch under Settings → IssAssist decides whether it is.

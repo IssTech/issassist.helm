@@ -58,8 +58,15 @@ IssTech Dashboard delivers. It is always listed **after** the installation's own
 and the API's Role may get/update/patch exactly that Secret by name. The API accepts a
 key only for the host in `imageCredentials.managedRegistry` (default
 `registry.isstech.io`, passed as `IA_REGISTRY_CREDENTIAL_REGISTRY`); the chart refuses to
-render a value that is not hostname[:port]. Its data survives
-`helm upgrade` through `lookup`; see `templates/managed-pull.yaml` and
+render a value that is not hostname[:port].
+
+The Secret is **not** a release object. A pre-install/pre-upgrade hook creates it, empty,
+only when `lookup` finds none (delete policy `hook-failed` only, never the default
+before-hook-creation). Upgrades and rollbacks therefore never touch it, the chart never
+renders what the API wrote, and nothing of it enters the release history. `helm uninstall`
+leaves it. Do not turn it back into a normal templated object or render `lookup` data
+into it. The API's time limits come from `imageCredentials.managedTimeouts`. See
+`templates/managed-pull.yaml`, `scripts/check_managed_pull_live.sh` and
 `docs/projects/2026-12-14-managed-pull-key.md`.
 
 ## IssTech dashboard connection

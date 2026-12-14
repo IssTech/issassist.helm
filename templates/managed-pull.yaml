@@ -3,17 +3,23 @@ The image-pull key IssTech manages for this installation (isstech-issues#643 ste
 imageCredentials.managedByIssTech, on by default).
 
 * A Secret `isstech-managed-pull` (kubernetes.io/dockerconfigjson) in the release
-  namespace, and in sp-restore-tests where the chart renders the restore-test RBAC.
-  The chart creates it with no credential in it (`{"auths":{}}`). The API writes the
-  per-installation key the IssTech Dashboard delivers in its daily exchange.
-* What the API has written is kept on `helm upgrade`: the data is read back with
-  `lookup` and rendered as it is. Where `lookup` cannot read the cluster (helm template,
-  a client-side dry run, a GitOps renderer) the Secret renders empty, and the API writes
-  the key again at the next exchange with the Dashboard: it compares what the Secret
-  holds with the key it has, every time.
-* A Role and RoleBinding per namespace let the API's ServiceAccount get, update and
-  patch exactly that Secret, by name. No create, list, watch or delete, and no other
-  Secret.
+  namespace, and in sp-restore-tests where the chart renders the restore-test RBAC. The
+  API writes the per-installation key the IssTech Dashboard delivers into it.
+* The chart only ever creates it, empty (`{"auths":{}}`), and only when it is not there:
+  a pre-install/pre-upgrade hook, rendered when `lookup` finds no such Secret. It is not
+  a release object, so `helm upgrade` and `helm rollback` never touch it and what the API
+  writes is never in the release history (`helm get manifest`, `helm history`).
+  `hook-failed` as the only delete policy: Helm's default for hooks
+  (before-hook-creation) would delete an existing Secret, and with it the key.
+* `helm uninstall` leaves it, as it leaves every hook object:
+  kubectl -n <namespace> delete secret isstech-managed-pull
+  (and in sp-restore-tests).
+* Where `lookup` cannot read the cluster (helm template, a client-side dry run), it
+  finds nothing, so the hook is shown as for a first install. On a real install the
+  lookup runs against the cluster and the hook is left out when the Secret exists.
+* A Role and RoleBinding per namespace, ordinary release objects, let the API's
+  ServiceAccount get, update and patch exactly that Secret, by name. No create, list,
+  watch or delete, and no other Secret.
 
 Pods the chart runs list this Secret second, after the installation's own pull Secret
 (issassist.imagePullSecrets). Image references are unchanged.
@@ -25,14 +31,7 @@ Pods the chart runs list this Secret second, after the installation's own pull S
 {{- $namespaces = append $namespaces "sp-restore-tests" }}
 {{- end }}
 {{- range $ns := $namespaces }}
-{{- $data := (printf "{\"auths\":{}}" | b64enc) }}
-{{- $existing := lookup "v1" "Secret" $ns $name }}
-{{- if and $existing (eq (toString $existing.type) "kubernetes.io/dockerconfigjson") }}
-{{- $kept := index ($existing.data | default dict) ".dockerconfigjson" | default "" }}
-{{- if $kept }}
-{{- $data = $kept }}
-{{- end }}
-{{- end }}
+{{- if not (lookup "v1" "Secret" $ns $name) }}
 ---
 apiVersion: v1
 kind: Secret
@@ -42,9 +41,14 @@ metadata:
   labels:
     app.kubernetes.io/name: issassist
     app.kubernetes.io/component: managed-pull
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: hook-failed
 type: kubernetes.io/dockerconfigjson
 data:
-  .dockerconfigjson: {{ $data }}
+  .dockerconfigjson: {{ printf "{\"auths\":{}}" | b64enc }}
+{{- end }}
 {{- if $.Values.api.enabled }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1

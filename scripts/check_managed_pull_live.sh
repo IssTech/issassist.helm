@@ -5,11 +5,18 @@
 #   KUBECTL="kubectl --kubeconfig /path/to/throwaway.yaml" HELM_KUBE="--kubeconfig /path/to/throwaway.yaml" \
 #     REL=mp-check bash scripts/check_managed_pull_live.sh
 #
-# What only a cluster can show:
-#   * `helm upgrade` keeps what the API wrote: the template reads the Secret back with
-#     `lookup` (rendered here with --dry-run=server, which runs the lookups);
+# It installs a minimal copy of this chart: templates/managed-pull.yaml and
+# templates/_helpers.tpl with this chart's values.yaml, and no dependencies, so it needs
+# no cert-manager or other operator on the cluster. With real `helm install`,
+# `helm upgrade` (twice) and `helm rollback`, it checks:
+#   * the Secret is created once, empty, by the pre-install hook, and only then;
+#   * what the API's ServiceAccount writes is kept by every upgrade and by the rollback,
+#     and the rollback succeeds;
+#   * the key is in no release revision (`helm get all --revision N`), and the Secret is
+#     not a release object (`helm get manifest`);
 #   * the Role lets the API's ServiceAccount get, update and patch that Secret and
-#     nothing else (kubectl auth can-i --as).
+#     nothing else (kubectl auth can-i --as);
+#   * `helm uninstall` leaves the Secret (documented; removed here afterwards).
 # It creates the namespace $REL and deletes it again at the end. Only the release
 # namespace is checked: sp-restore-tests is the same template with another namespace.
 set -u
@@ -17,53 +24,107 @@ K=${KUBECTL:-kubectl}
 H=${HELM_KUBE:-}
 REL=${REL:-mp-check}
 API="system:serviceaccount:${REL}:api"
+SECRET=isstech-managed-pull
+EMPTY='{"auths":{}}'
 fail=0
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fail=1; }
+expect() {  # expect <description> <command...>
+  local what=$1; shift
+  if "$@"; then ok "$what"; else bad "$what"; fi
+}
+here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-cleanup() { $K delete namespace "$REL" --wait=false >/dev/null 2>&1; rm -rf "$work"; }
+cleanup() {
+  # shellcheck disable=SC2086
+  helm uninstall "$REL" --namespace "$REL" $H >/dev/null 2>&1
+  $K delete namespace "$REL" --wait=false >/dev/null 2>&1
+  rm -rf "$work"
+}
 trap cleanup EXIT
 
-render() {  # the managed pull objects as `helm upgrade` would send them now
+# -- the minimal chart -------------------------------------------------------------------
+chart="$work/chart"
+mkdir -p "$chart/templates"
+cat > "$chart/Chart.yaml" <<'EOF'
+apiVersion: v2
+name: issassist
+description: Minimal copy for scripts/check_managed_pull_live.sh
+type: application
+version: 0.0.0-check
+EOF
+cp "$here/values.yaml" "$chart/values.yaml"
+cp "$here/templates/_helpers.tpl" "$here/templates/managed-pull.yaml" "$chart/templates/"
+
+h() {  # helm against the throwaway cluster, in the release namespace
   # shellcheck disable=SC2086
-  helm template t . --namespace "$REL" $H --dry-run=server --set clusterScoped.create=false \
-    --show-only templates/managed-pull.yaml
+  helm "$@" --namespace "$REL" $H
 }
-data_of() { awk '/^  .dockerconfigjson: /{print $2}' | head -1; }
+set_args=(--set clusterScoped.create=false --wait --timeout 2m)
+data() { $K -n "$REL" get secret "$SECRET" -o jsonpath='{.data.\.dockerconfigjson}' 2>/dev/null; }
 
 $K create namespace "$REL" >/dev/null || { echo "FAIL could not create namespace $REL"; exit 1; }
 $K -n "$REL" create serviceaccount api >/dev/null
 
-render > "$work/first.yaml" || { echo "FAIL could not render with lookup"; exit 1; }
-first=$(data_of < "$work/first.yaml")
-if [ "$(printf %s "$first" | base64 -d)" = '{"auths":{}}' ]; then
-  ok "first install: the Secret is empty"; else bad "first install: the Secret is empty"; fi
-$K apply -n "$REL" -f "$work/first.yaml" >/dev/null || bad "the chart's objects apply"
+# -- install: the hook creates the Secret, empty -----------------------------------------
+if h install "$REL" "$chart" "${set_args[@]}" >/dev/null; then
+  ok "helm install"; else bad "helm install"; exit 1; fi
+expect "install: the Secret exists and is empty" \
+  test "$(data | base64 -d 2>/dev/null)" = "$EMPTY"
+expect "install: the Secret came from the pre-install,pre-upgrade hook" \
+  test "$($K -n "$REL" get secret "$SECRET" -o jsonpath='{.metadata.annotations.helm\.sh/hook}')" = "pre-install,pre-upgrade"
+expect "install: the hook is in revision 1's hooks" \
+  bash -c 'grep -q "name: '"$SECRET"'" <<<"$1"' _ "$(h get hooks "$REL" --revision 1)"
 
-# What the API writes. Made up at runtime: a literal would be flagged by secret scanners.
+# -- what the API writes. Made up at runtime: a literal would be flagged by scanners. ----
 made_up=$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')
 cfg=$(printf '{"auths":{"registry.example.invalid":{"username":"check","password":"%s"}}}' "$made_up" | base64 -w0)
-if $K -n "$REL" --as="$API" patch secret isstech-managed-pull --type=merge \
+if $K -n "$REL" --as="$API" patch secret "$SECRET" --type=merge \
      -p "{\"data\":{\".dockerconfigjson\":\"$cfg\"}}" >/dev/null; then
   ok "the API's account may patch the Secret"; else bad "the API's account may patch the Secret"; fi
 
-render > "$work/upgrade.yaml"
-if [ "$(data_of < "$work/upgrade.yaml")" = "$cfg" ]; then
-  ok "upgrade: what the API wrote is rendered as it is"; else bad "upgrade: what the API wrote is rendered as it is"; fi
-$K apply -n "$REL" -f "$work/upgrade.yaml" >/dev/null
-if [ "$($K -n "$REL" get secret isstech-managed-pull -o jsonpath='{.data.\.dockerconfigjson}')" = "$cfg" ]; then
-  ok "upgrade applied: the key is still there"; else bad "upgrade applied: the key is still there"; fi
+# -- two upgrades and a rollback keep it -------------------------------------------------
+for rev in 2 3; do
+  if h upgrade "$REL" "$chart" "${set_args[@]}" --set-string "check.revision=$rev" >/dev/null; then
+    ok "helm upgrade (revision $rev)"; else bad "helm upgrade (revision $rev)"; fi
+  expect "upgrade $rev: the key the API wrote is still there" test "$(data)" = "$cfg"
+  expect "upgrade $rev: no hook Secret rendered (lookup found it)" \
+    bash -c '! grep -q "name: '"$SECRET"'" <<<"$1"' _ "$(h get hooks "$REL" --revision "$rev")"
+done
+if h rollback "$REL" 1 --wait --timeout 2m >/dev/null 2>"$work/rollback.err"; then
+  ok "helm rollback to revision 1 succeeds"
+else
+  bad "helm rollback to revision 1 succeeds: $(head -c 300 "$work/rollback.err")"
+fi
+expect "rollback: the key the API wrote is still there" test "$(data)" = "$cfg"
 
+# -- the key is in no revision, and the Secret is no release object ----------------------
+last=$(h history "$REL" -o json | grep -o '"revision":[0-9]*' | tail -1 | cut -d: -f2)
+expect "four revisions (install, two upgrades, rollback)" test "${last:-0}" = 4
+for rev in $(seq 1 "${last:-0}"); do
+  all=$(h get all "$REL" --revision "$rev" 2>/dev/null)
+  expect "revision $rev: the key is not in the release (base64 or clear)" \
+    bash -c '! grep -qF -e "$1" -e "$2" <<<"$3"' _ "$cfg" "$made_up" "$all"
+  expect "revision $rev: the Secret is not in the manifest" \
+    bash -c '! grep -q "name: '"$SECRET"'" <<<"$1"' _ "$(h get manifest "$REL" --revision "$rev")"
+done
+
+# -- RBAC ----------------------------------------------------------------------------------
 can() { $K -n "$REL" auth can-i --as="$API" "$@" 2>/dev/null; }
 for verb in get update patch; do
-  if [ "$(can "$verb" secret/isstech-managed-pull)" = yes ]; then
-    ok "API may $verb isstech-managed-pull"; else bad "API may $verb isstech-managed-pull"; fi
+  expect "API may $verb $SECRET" test "$(can "$verb" "secret/$SECRET")" = yes
 done
 for verb in create list watch delete; do
-  if [ "$(can "$verb" secrets)" = no ] && [ "$(can "$verb" secret/isstech-managed-pull)" = no ]; then
-    ok "API may not $verb secrets"; else bad "API may not $verb secrets"; fi
+  expect "API may not $verb secrets" \
+    test "$(can "$verb" secrets)/$(can "$verb" "secret/$SECRET")" = "no/no"
 done
-if [ "$(can get secret/some-other-secret)" = no ]; then
-  ok "API may not get another Secret"; else bad "API may not get another Secret"; fi
+expect "API may not get another Secret" test "$(can get secret/some-other-secret)" = no
+
+# -- uninstall leaves the Secret (a hook object) -----------------------------------------
+if h uninstall "$REL" --wait --timeout 2m >/dev/null; then ok "helm uninstall"; else bad "helm uninstall"; fi
+expect "uninstall: the Secret is left, as documented" test "$(data)" = "$cfg"
+$K -n "$REL" delete secret "$SECRET" >/dev/null 2>&1 \
+  && ok "manual cleanup: kubectl -n $REL delete secret $SECRET" \
+  || bad "manual cleanup: kubectl -n $REL delete secret $SECRET"
 
 exit $fail

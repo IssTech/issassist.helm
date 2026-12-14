@@ -9,8 +9,11 @@
 #     the restore-test pods get both through the agent's environment;
 #   * the API is told the Secret, its namespaces and the one registry a key may be for;
 #   * managedByIssTech: false renders none of it.
-# That an upgrade keeps what the API wrote (`lookup`) needs a cluster:
-#   scripts/check_managed_pull_live.sh.
+#   * the Secret is a pre-install/pre-upgrade hook rendered only when `lookup` finds none,
+#     never deleted before hook creation, and nothing read from the cluster is rendered;
+#   * the API's time limits (imageCredentials.managedTimeouts).
+# That install/upgrade/rollback keep what the API wrote, and that it never enters the
+# release history, needs a cluster: scripts/check_managed_pull_live.sh.
 set -u
 fail=0
 M=templates/managed-pull.yaml
@@ -54,6 +57,19 @@ expect "default: a Role in each namespace" \
 expect "default: a RoleBinding in each namespace" \
   test "$(objects RoleBinding --)" = "issassist/api-managed-pull sp-restore-tests/api-managed-pull "
 
+# -- the Secret is created once, by a hook, and never carries the key (M2) ----------------
+hooks=$(render --show-only "$M" | awk '/^---/{if(k=="Secret")print b; b=""; k=""} {b=b"\n"$0} /^kind: /{k=$2} END{if(k=="Secret")print b}')
+expect "each Secret: a pre-install,pre-upgrade hook" \
+  test "$(grep -c '^    helm.sh/hook: pre-install,pre-upgrade$' <<<"$hooks")" = "2"
+expect "each Secret: deleted only if the hook failed (never before-hook-creation)" \
+  test "$(grep -c '^    helm.sh/hook-delete-policy: hook-failed$' <<<"$hooks")/$(grep -c 'before-hook-creation' <<<"$hooks")" = "2/0"
+expect "the Roles and RoleBindings are release objects, not hooks" \
+  test "$(render --show-only "$M" | grep -c 'helm.sh/hook:')" = "2"
+expect "template: the Secret is rendered only when lookup finds none" \
+  grep -qE '^\{\{- if not \(lookup "v1" "Secret" \$ns \$name\) \}\}$' "$M"
+expect "template: nothing read from the cluster is rendered (no lookup .data)" \
+  bash -c '! grep -nE "\.data|index .*dockerconfigjson|\$existing" "$1"' _ "$M"
+
 rbac=$(render --show-only "$M")
 expect "each Role: secrets only" \
   test "$(grep -c '^    resources: \["secrets"\]$' <<<"$rbac")/$(grep -c 'resources:' <<<"$rbac")" = "2/2"
@@ -92,6 +108,18 @@ expect "API: managedRegistry is passed as set" \
   test "$(env_value $API IA_REGISTRY_CREDENTIAL_REGISTRY -- --set imageCredentials.managedRegistry=registry.example.invalid:5000)" = '"registry.example.invalid:5000"'
 expect "--reuse-values from a release without managedRegistry: registry.isstech.io" \
   test "$(env_value $API IA_REGISTRY_CREDENTIAL_REGISTRY -- --set imageCredentials.managedRegistry=null)" = '"registry.isstech.io"'
+expect "values.yaml: managedTimeouts 30 and 210 seconds" \
+  bash -c "grep -A80 '^imageCredentials:' values.yaml | grep -A2 '^  managedTimeouts:' | tr -d ' \n' | grep -qx 'managedTimeouts:requestSeconds:30installSeconds:210'"
+expect "API: the time limits, by default" \
+  test "$(env_value $API IA_REGISTRY_CREDENTIAL_REQUEST_TIMEOUT --)/$(env_value $API IA_REGISTRY_CREDENTIAL_INSTALL_TIMEOUT --)" = '"30"/"210"'
+expect "API: the time limits as set" \
+  test "$(env_value $API IA_REGISTRY_CREDENTIAL_REQUEST_TIMEOUT -- --set imageCredentials.managedTimeouts.requestSeconds=12)/$(env_value $API IA_REGISTRY_CREDENTIAL_INSTALL_TIMEOUT -- --set imageCredentials.managedTimeouts.installSeconds=90.5)" = '"12"/"90.5"'
+expect "--reuse-values from a release without managedTimeouts: the defaults" \
+  test "$(env_value $API IA_REGISTRY_CREDENTIAL_INSTALL_TIMEOUT -- --set imageCredentials.managedTimeouts=null)" = '"210"'
+for bad_value in requestSeconds=0 requestSeconds=601 installSeconds=3601 installSeconds=soon installSeconds=-5; do
+  if render --set "imageCredentials.managedTimeouts.$bad_value" | grep -q 'managedTimeouts.* must be a number of seconds'; then
+    ok "refused: managedTimeouts.$bad_value"; else bad "refused: managedTimeouts.$bad_value"; fi
+done
 expect "agent: the restore-test pods get the managed Secret second" \
   test "$(env_value $AGENT IA_K8S_RESTORE_TEST_IMAGE_PULL_SECRET --)/$(env_value $AGENT IA_K8S_RESTORE_TEST_MANAGED_PULL_SECRET --)" = '"isstech-repository-auth"/"isstech-managed-pull"'
 
@@ -111,7 +139,7 @@ expect "off: nothing of it is rendered" test -z "$(render --show-only $M "${off[
 expect "off: no object anywhere is named isstech-managed-pull" \
   bash -c '! helm template t . --namespace issassist --set imageCredentials.managedByIssTech=false | grep -q isstech-managed-pull'
 expect "off: the API is told managed is off, and nothing else" \
-  test "$(env_value $API IA_REGISTRY_CREDENTIAL_MANAGED -- "${off[@]}")/$(env_value $API IA_REGISTRY_CREDENTIAL_SECRET -- "${off[@]}")/$(env_value $API IA_REGISTRY_CREDENTIAL_REGISTRY -- "${off[@]}")" = '"false"//'
+  test "$(env_value $API IA_REGISTRY_CREDENTIAL_MANAGED -- "${off[@]}")/$(env_value $API IA_REGISTRY_CREDENTIAL_SECRET -- "${off[@]}")/$(env_value $API IA_REGISTRY_CREDENTIAL_REGISTRY -- "${off[@]}")/$(env_value $API IA_REGISTRY_CREDENTIAL_INSTALL_TIMEOUT -- "${off[@]}")" = '"false"///'
 expect "off: chart pods list only their own pull Secret" \
   test "$(pull_list $API -- "${off[@]}")" = "isstech-repository-auth "
 expect "off: a string \"false\" is off too" \

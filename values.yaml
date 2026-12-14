@@ -747,13 +747,25 @@ imageCredentials:
   # first and this one second, so your own credential keeps working as it does.
   # The API may read and change exactly that Secret, nothing else. A Dark Site, or
   # an installation without a Dashboard connection, gets no key; the Secret stays
-  # empty and is harmless.
-  # false: none of this is rendered; only your own pull Secret is used.
+  # empty and is harmless. The chart creates the Secret once, when it is missing
+  # (a pre-install/pre-upgrade hook), so upgrades and rollbacks never change it and
+  # the key never enters the release history. `helm uninstall` leaves it:
+  #   kubectl -n <namespace> delete secret isstech-managed-pull
+  # false: none of this is rendered; only your own pull Secret is used. A Secret
+  # created earlier stays until you delete it as above.
   managedByIssTech: true
 
   # The registry host the managed key is for. The API accepts a key from the
   # Dashboard only when it names this host, and refuses any other. hostname[:port].
   managedRegistry: "registry.isstech.io"
+
+  # Time limits, in seconds, for writing the managed key: one read or write of a pull
+  # Secret, and a whole installation of a key (which holds a lock the daily exchange
+  # with IssTech waits for). A key not written in time is put back and tried again at
+  # the next exchange. requestSeconds: 0 < n <= 600; installSeconds: 0 < n <= 3600.
+  managedTimeouts:
+    requestSeconds: 30
+    installSeconds: 210
 
   # DEPRECATED, kept so existing installs keep working. Used only when
   # existingSecret is empty. Prefer the option above; a token here is stored in

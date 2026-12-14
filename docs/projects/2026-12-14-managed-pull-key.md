@@ -10,7 +10,7 @@ off, so an upgrade with `--reuse-values` from an older release gets it too) rend
 
 | Object | Namespace | Purpose |
 |---|---|---|
-| Secret `isstech-managed-pull` (`kubernetes.io/dockerconfigjson`) | release; `sp-restore-tests` when `clusterScoped.create` and `tsmAgent.enabled` | Created with `{"auths":{}}`; the API writes the delivered key into it |
+| Secret `isstech-managed-pull` (`kubernetes.io/dockerconfigjson`) | release; `sp-restore-tests` when `clusterScoped.create` and `tsmAgent.enabled` | A pre-install/pre-upgrade **hook**, rendered only when `lookup` finds none, with `{"auths":{}}`; the API writes the delivered key into it |
 | Role + RoleBinding `api-managed-pull` | same | ServiceAccount `api`: `get`, `update`, `patch` on `resourceNames: [isstech-managed-pull]` only |
 
 Helpers in `_helpers.tpl`:
@@ -33,27 +33,66 @@ The TSM agent gets `IA_K8S_RESTORE_TEST_MANAGED_PULL_SECRET` only where the Secr
 `sp-restore-tests`; it lists it after `IA_K8S_RESTORE_TEST_IMAGE_PULL_SECRET` on the
 restore-test pods (issassist-tsm-agent, same branch).
 
-## Keeping the key across upgrades
+## Keeping the key across upgrades: a hook, created once (M2, owner 2026/12/14)
 
-The Secret's data is read back with `lookup` and rendered unchanged when it is a
-`dockerconfigjson` Secret with a `.dockerconfigjson` key. This matters most with Helm 4's
-server-side apply, where Helm owns the `data` field and would otherwise put the empty value
-back. `lookup` returns nothing under `helm template`, a client-side dry run, or a GitOps
-renderer; then the Secret renders empty and the API writes the key again at the next
-exchange (it compares the Secret's content with the key it was given on every delivery).
+The first version rendered the Secret as a release object and kept the API's data by
+rendering `lookup`'s result back into it. A live test with Helm 4.2 showed the cost:
+the key was in every later release revision (`helm get manifest`, `helm history` keeps
+10), and `helm rollback` failed with a server-side-apply conflict on
+`.data..dockerconfigjson` once the API had written it.
+
+Now the Secret is a `pre-install,pre-upgrade` hook, rendered only when
+`lookup "v1" "Secret"` finds no such Secret in that namespace, and always with the empty
+config. Hook objects are not release objects, so:
+
+- `helm upgrade` and `helm rollback` never touch it (rollback runs only rollback hooks);
+- nothing the API wrote is ever rendered, so it is in no revision; the hook stored in the
+  release is the empty Secret of the install that created it;
+- the Role and RoleBinding stay ordinary release objects.
+
+`helm.sh/hook-delete-policy: hook-failed` and nothing else: without the annotation Helm
+applies before-hook-creation, which deletes the existing object before creating the hook,
+and with it the key. Should `lookup` miss an existing Secret, creating the hook fails
+loudly (already exists) instead of emptying it.
+
+Consequences, documented in release.d:
+
+- `helm uninstall` leaves the Secret, as it leaves every hook object; so does
+  `managedByIssTech: false`. Cleanup: `kubectl -n <ns> delete secret isstech-managed-pull`.
+- `helm template` and client-side dry runs have no cluster: `lookup` is empty and the hook
+  is shown as for a first install. `--dry-run=server` and real installs see the Secret.
+- GitOps tools that apply hooks on every sync (Argo CD PreSync) would reset it to empty
+  each sync; the API rewrites it at the next exchange. Exclude it there.
+- A release installed from an earlier build of this branch, where the Secret was a
+  release object, loses the Secret on the upgrade to this one (Helm deletes the object
+  that left the manifest, after the hook was skipped because it existed). Only test
+  installs had that build; reinstall them.
+
+### Time limits
+
+`imageCredentials.managedTimeouts.requestSeconds` (30) and `.installSeconds` (210) become
+`IA_REGISTRY_CREDENTIAL_REQUEST_TIMEOUT` and `IA_REGISTRY_CREDENTIAL_INSTALL_TIMEOUT` on
+the API (issassist-api#255). The chart refuses anything but a positive number within
+600 / 3600; a release whose values predate the key gets the defaults.
 
 ## Checks
 
 - `scripts/check_managed_pull_render.sh` (CI, with the other render checks): objects,
   RBAC verbs and names, pull Secret order on every chart pod, the env vars, the off switch,
   `--reuse-values` without the key, the registry host, and the refused values.
-- `scripts/check_managed_pull_live.sh` (manual, throwaway cluster only): `lookup` keeps
-  what the API wrote across a render with `--dry-run=server`, and `kubectl auth can-i` for
-  the API's ServiceAccount. Not yet run: it needs a throwaway API server.
+- `scripts/check_managed_pull_live.sh` (manual, throwaway cluster only, no cert-manager
+  needed: it installs a minimal copy of the chart with only `managed-pull.yaml` and the
+  helpers): real `helm install`, a patch as the API's ServiceAccount, `helm upgrade` twice
+  and `helm rollback`; the key is kept after each, the rollback succeeds, the key is in no
+  `helm get all --revision N`, the Secret is in no manifest, `kubectl auth can-i` for the
+  API, and `helm uninstall` leaves the Secret.
 
 ## Rejected alternatives
 
 - Rendering the Secret without `data`: a `dockerconfigjson` Secret must have the key at
   creation.
-- `helm.sh/resource-policy: keep`: it would keep the Secret after `managedByIssTech: false`
-  as well, and does not stop an upgrade from rewriting the data.
+- A release object kept with `lookup` (the first version): the key in every revision, and
+  a rollback that fails on the field conflict (above).
+- `helm.sh/resource-policy: keep` on a release object: does not stop an upgrade from
+  rewriting the data, and the key would still be in the manifest.
+- The API creating the Secret: needs `create`, which cannot be limited to one name.
