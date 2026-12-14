@@ -751,6 +751,10 @@ imageCredentials:
   # false: none of this is rendered; only your own pull Secret is used.
   managedByIssTech: true
 
+  # The registry host the managed key is for. The API accepts a key from the
+  # Dashboard only when it names this host, and refuses any other. hostname[:port].
+  managedRegistry: "registry.isstech.io"
+
   # DEPRECATED, kept so existing installs keep working. Used only when
   # existingSecret is empty. Prefer the option above; a token here is stored in
   # plaintext as described.

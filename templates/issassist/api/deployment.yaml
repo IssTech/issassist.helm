@@ -186,6 +186,9 @@ spec:
               value: {{ $managedPull | quote }}
             - name: IA_REGISTRY_CREDENTIAL_NAMESPACES
               value: {{ ternary (printf "%s,sp-restore-tests" .Release.Namespace) .Release.Namespace (not (empty (include "issassist.managedPullInRestoreTests" .))) | quote }}
+            # The only registry a delivered key is accepted for; any other is refused.
+            - name: IA_REGISTRY_CREDENTIAL_REGISTRY
+              value: {{ include "issassist.managedRegistry" . | quote }}
             {{- end }}
             # Whether IssAssist Preview (the 2.0 features) may be turned on at all.
             # The operator's switch under Settings → IssAssist decides whether it is.

@@ -46,8 +46,8 @@ The alternative — `imageCredentials.username`/`password` — still works and i
 existing installs keep working, but Helm stores user-supplied values in plaintext inside
 the release secret and keeps a copy per revision. Anyone who can read secrets in the
 namespace, or run `helm get values`, can read the token, and **no repository secret scanner
-ever sees it** because it is not in a repository. A live token was found sitting in
-staging's release values in 2026-09; that is why the option exists.
+ever sees it** because it is not in a repository. `existingSecret` keeps the token out of
+the release entirely.
 
 The pull-secret name is resolved through `issassist.imagePullSecretName`, and chart pods
 list it through `issassist.imagePullSecrets`, so the two paths cannot drift apart.
@@ -55,7 +55,10 @@ list it through `issassist.imagePullSecrets`, so the two paths cannot drift apar
 `imageCredentials.managedByIssTech` (default `true`, #643 step 2) adds a second pull
 Secret, `isstech-managed-pull`, which the API fills with the per-installation key the
 IssTech Dashboard delivers. It is always listed **after** the installation's own Secret,
-and the API's Role may get/update/patch exactly that Secret by name. Its data survives
+and the API's Role may get/update/patch exactly that Secret by name. The API accepts a
+key only for the host in `imageCredentials.managedRegistry` (default
+`registry.isstech.io`, passed as `IA_REGISTRY_CREDENTIAL_REGISTRY`); the chart refuses to
+render a value that is not hostname[:port]. Its data survives
 `helm upgrade` through `lookup`; see `templates/managed-pull.yaml` and
 `docs/projects/2026-12-14-managed-pull-key.md`.
 

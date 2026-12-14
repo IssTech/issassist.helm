@@ -35,8 +35,28 @@ first; this one is second (K3).
 {{- if eq (include "issassist.imagePullSecretName" .) "isstech-managed-pull" -}}
 {{- fail "imageCredentials.existingSecret must not be isstech-managed-pull: that name is the Secret IssTech manages" -}}
 {{- end -}}
+{{- $_ := include "issassist.managedRegistry" . -}}
 isstech-managed-pull
 {{- end -}}
+{{- end }}
+
+{{/*
+The one registry host a managed key may be for (imageCredentials.managedRegistry),
+hostname[:port] in lowercase, with no scheme or path. The API refuses a delivered key
+for any other host. Fails the render when the managed key is on and this is not a host.
+A release whose values predate the key (`--reuse-values`) gets the default; a value set
+to "" is refused.
+*/}}
+{{- define "issassist.managedRegistry" -}}
+{{- $creds := .Values.imageCredentials | default dict -}}
+{{- $registry := "registry.isstech.io" -}}
+{{- if and (hasKey $creds "managedRegistry") (not (kindIs "invalid" $creds.managedRegistry)) -}}
+{{- $registry = toString $creds.managedRegistry -}}
+{{- end -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*(:[0-9]{1,5})?$" $registry) -}}
+{{- fail "imageCredentials.managedRegistry must be a registry hostname[:port] in lowercase, e.g. registry.isstech.io (no scheme, no path)" -}}
+{{- end -}}
+{{- $registry -}}
 {{- end }}
 
 {{/*

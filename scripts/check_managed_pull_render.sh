@@ -7,7 +7,7 @@
 #     API's ServiceAccount get, update and patch exactly that Secret;
 #   * chart pods list the installation's own pull Secret first and this one second, and
 #     the restore-test pods get both through the agent's environment;
-#   * the API is told the Secret and its namespaces;
+#   * the API is told the Secret, its namespaces and the one registry a key may be for;
 #   * managedByIssTech: false renders none of it.
 # That an upgrade keeps what the API wrote (`lookup`) needs a cluster:
 #   scripts/check_managed_pull_live.sh.
@@ -84,6 +84,14 @@ expect "API: managed on" test "$(env_value $API IA_REGISTRY_CREDENTIAL_MANAGED -
 expect "API: the Secret's name" test "$(env_value $API IA_REGISTRY_CREDENTIAL_SECRET --)" = '"isstech-managed-pull"'
 expect "API: both namespaces" \
   test "$(env_value $API IA_REGISTRY_CREDENTIAL_NAMESPACES --)" = '"issassist,sp-restore-tests"'
+expect "values.yaml: managedRegistry defaults to registry.isstech.io" \
+  bash -c "grep -A60 '^imageCredentials:' values.yaml | grep -qE '^  managedRegistry: \"registry.isstech.io\"'"
+expect "API: the one registry a delivered key may be for" \
+  test "$(env_value $API IA_REGISTRY_CREDENTIAL_REGISTRY --)" = '"registry.isstech.io"'
+expect "API: managedRegistry is passed as set" \
+  test "$(env_value $API IA_REGISTRY_CREDENTIAL_REGISTRY -- --set imageCredentials.managedRegistry=registry.example.invalid:5000)" = '"registry.example.invalid:5000"'
+expect "--reuse-values from a release without managedRegistry: registry.isstech.io" \
+  test "$(env_value $API IA_REGISTRY_CREDENTIAL_REGISTRY -- --set imageCredentials.managedRegistry=null)" = '"registry.isstech.io"'
 expect "agent: the restore-test pods get the managed Secret second" \
   test "$(env_value $AGENT IA_K8S_RESTORE_TEST_IMAGE_PULL_SECRET --)/$(env_value $AGENT IA_K8S_RESTORE_TEST_MANAGED_PULL_SECRET --)" = '"isstech-repository-auth"/"isstech-managed-pull"'
 
@@ -103,13 +111,17 @@ expect "off: nothing of it is rendered" test -z "$(render --show-only $M "${off[
 expect "off: no object anywhere is named isstech-managed-pull" \
   bash -c '! helm template t . --namespace issassist --set imageCredentials.managedByIssTech=false | grep -q isstech-managed-pull'
 expect "off: the API is told managed is off, and nothing else" \
-  test "$(env_value $API IA_REGISTRY_CREDENTIAL_MANAGED -- "${off[@]}")/$(env_value $API IA_REGISTRY_CREDENTIAL_SECRET -- "${off[@]}")" = '"false"/'
+  test "$(env_value $API IA_REGISTRY_CREDENTIAL_MANAGED -- "${off[@]}")/$(env_value $API IA_REGISTRY_CREDENTIAL_SECRET -- "${off[@]}")/$(env_value $API IA_REGISTRY_CREDENTIAL_REGISTRY -- "${off[@]}")" = '"false"//'
 expect "off: chart pods list only their own pull Secret" \
   test "$(pull_list $API -- "${off[@]}")" = "isstech-repository-auth "
 expect "off: a string \"false\" is off too" \
   test -z "$(render --show-only $M --set-string imageCredentials.managedByIssTech=false | grep '^kind:')"
 expect "--reuse-values from a release without the key: on" \
   test "$(objects Secret -- --set imageCredentials.managedByIssTech=null)" = "issassist/isstech-managed-pull sp-restore-tests/isstech-managed-pull "
+if render --set imageCredentials.managedRegistry= | grep -q 'managedRegistry must be'; then
+  ok "refused: managed on with no managedRegistry"; else bad "refused: managed on with no managedRegistry"; fi
+if render --set imageCredentials.managedRegistry=https://registry.isstech.io | grep -q 'managedRegistry must be'; then
+  ok "refused: managedRegistry with a scheme"; else bad "refused: managedRegistry with a scheme"; fi
 if render --set imageCredentials.existingSecret=isstech-managed-pull | grep -q 'must not be isstech-managed-pull'; then
   ok "refused: existingSecret named like the managed Secret"; else bad "refused: existingSecret named like the managed Secret"; fi
 

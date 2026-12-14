@@ -19,10 +19,13 @@ date: 2026/12/14
   - `isstech-managed-pull` as the second entry of `imagePullSecrets` on the API, web GUI and
     TSM agent pods, the agent's ServiceAccount and the two optional sync CronJobs, after
     your own pull Secret (`imageCredentials.existingSecret` or `isstech-repository-auth`);
-  - the environment variables `IA_REGISTRY_CREDENTIAL_MANAGED`, `IA_REGISTRY_CREDENTIAL_SECRET`
-    and `IA_REGISTRY_CREDENTIAL_NAMESPACES` on the API, and
+  - the environment variables `IA_REGISTRY_CREDENTIAL_MANAGED`, `IA_REGISTRY_CREDENTIAL_SECRET`,
+    `IA_REGISTRY_CREDENTIAL_NAMESPACES` and `IA_REGISTRY_CREDENTIAL_REGISTRY` on the API, and
     `IA_K8S_RESTORE_TEST_MANAGED_PULL_SECRET` on the TSM agent, so restore-test pods list
     both pull Secrets in the same order.
+- `imageCredentials.managedRegistry` (new, default `registry.isstech.io`): the registry
+  host the managed key is for. The API accepts a key only for this host. A value that is
+  not a lowercase hostname[:port] stops the render with a message.
 - **What changed for them:**
   - **New default: the Secret, Role and RoleBinding above appear on upgrade.** Set
     `imageCredentials.managedByIssTech: false` to render none of it; only your own pull

@@ -23,7 +23,12 @@ Helpers in `_helpers.tpl`:
   Deployments, the agent's ServiceAccount and the two sync CronJobs.
 
 The API gets `IA_REGISTRY_CREDENTIAL_MANAGED` (`"true"`/`"false"`), and when on
-`IA_REGISTRY_CREDENTIAL_SECRET` and `IA_REGISTRY_CREDENTIAL_NAMESPACES` (comma-separated).
+`IA_REGISTRY_CREDENTIAL_SECRET`, `IA_REGISTRY_CREDENTIAL_NAMESPACES` (comma-separated) and
+`IA_REGISTRY_CREDENTIAL_REGISTRY`, from `imageCredentials.managedRegistry` (default
+`registry.isstech.io`): the one registry host a delivered key is accepted for. The API
+refuses a key for any other host. The chart fails the render for a value that is not a
+lowercase hostname[:port] (an explicit `""` included); a release whose values predate the
+key, upgraded with `--reuse-values`, gets the default.
 The TSM agent gets `IA_K8S_RESTORE_TEST_MANAGED_PULL_SECRET` only where the Secret exists in
 `sp-restore-tests`; it lists it after `IA_K8S_RESTORE_TEST_IMAGE_PULL_SECRET` on the
 restore-test pods (issassist-tsm-agent, same branch).
@@ -41,7 +46,7 @@ exchange (it compares the Secret's content with the key it was given on every de
 
 - `scripts/check_managed_pull_render.sh` (CI, with the other render checks): objects,
   RBAC verbs and names, pull Secret order on every chart pod, the env vars, the off switch,
-  `--reuse-values` without the key, and the refused name.
+  `--reuse-values` without the key, the registry host, and the refused values.
 - `scripts/check_managed_pull_live.sh` (manual, throwaway cluster only): `lookup` keeps
   what the API wrote across a render with `--dry-run=server`, and `kubectl auth can-i` for
   the API's ServiceAccount. Not yet run: it needs a throwaway API server.
