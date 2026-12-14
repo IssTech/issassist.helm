@@ -20,6 +20,49 @@ Two ways to supply registry credentials:
 {{- end }}
 
 {{/*
+The pull Secret IssTech manages for this installation (isstech-issues#643 step 2), or ""
+when imageCredentials.managedByIssTech is false.
+
+The chart creates it empty; the API fills it with the per-installation key the IssTech
+Dashboard delivers in its daily exchange (templates/managed-pull.yaml). On by default:
+only a literal `false` switches it off, so an upgrade with --reuse-values from a release
+without the key gets it too. The installation's own pull Secret (above) always comes
+first; this one is second (K3).
+*/}}
+{{- define "issassist.managedPullSecret" -}}
+{{- $creds := .Values.imageCredentials | default dict -}}
+{{- if not (and (hasKey $creds "managedByIssTech") (eq (toString $creds.managedByIssTech) "false")) -}}
+{{- if eq (include "issassist.imagePullSecretName" .) "isstech-managed-pull" -}}
+{{- fail "imageCredentials.existingSecret must not be isstech-managed-pull: that name is the Secret IssTech manages" -}}
+{{- end -}}
+isstech-managed-pull
+{{- end -}}
+{{- end }}
+
+{{/*
+Whether the managed pull Secret is also rendered in sp-restore-tests: where the chart
+renders the restore-test RBAC (templates/issassist/tsm-agent/restore-tests.yaml).
+"true" or "".
+*/}}
+{{- define "issassist.managedPullInRestoreTests" -}}
+{{- if and (include "issassist.managedPullSecret" .) .Values.clusterScoped.create .Values.tsmAgent.enabled -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+The imagePullSecrets entries of a pod the chart runs in the release namespace: the
+installation's own Secret first, then the managed one when it is on (K3). Use with
+nindent at the list's position.
+*/}}
+{{- define "issassist.imagePullSecrets" -}}
+- name: {{ include "issassist.imagePullSecretName" . }}
+{{- with include "issassist.managedPullSecret" . }}
+- name: {{ . }}
+{{- end }}
+{{- end }}
+
+{{/*
 The IssTech Dashboard address this installation reports to (IA-0084, #621), or "" for
 none. Every template that renders part of the connection gates on this, never on
 `api.issTechConnect.url` directly, so the rules cannot drift apart:

@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Render checks for the image-pull key IssTech manages (isstech-issues#643 step 2,
+# imageCredentials.managedByIssTech). Run from the chart root:
+#   bash scripts/check_managed_pull_render.sh
+#   * on by default: an empty dockerconfigjson Secret isstech-managed-pull in the
+#     release namespace and in sp-restore-tests, and a Role per namespace that lets the
+#     API's ServiceAccount get, update and patch exactly that Secret;
+#   * chart pods list the installation's own pull Secret first and this one second, and
+#     the restore-test pods get both through the agent's environment;
+#   * the API is told the Secret and its namespaces;
+#   * managedByIssTech: false renders none of it.
+# That an upgrade keeps what the API wrote (`lookup`) needs a cluster:
+#   scripts/check_managed_pull_live.sh.
+set -u
+fail=0
+M=templates/managed-pull.yaml
+API=templates/issassist/api/deployment.yaml
+AGENT=templates/issassist/tsm-agent/deployment.yaml
+render() { helm template t . --namespace issassist "$@" 2>&1; }
+ok() { echo "ok   $1"; }
+bad() { echo "FAIL $1"; fail=1; }
+expect() {  # expect <description> <command...>: passes when the command succeeds
+  local what=$1; shift
+  if "$@"; then ok "$what"; else bad "$what"; fi
+}
+objects() {  # objects <kind> -- helm args: "<namespace>/<name>" of each rendered object of a kind
+  local kind=$1; shift 2
+  render --show-only "$M" "$@" | awk -v k="$kind" '
+    /^kind: /{kind=$2} /^  name: /{name=$2} /^  namespace: /{ns=$2}
+    /^---/{if(kind==k)print ns"/"name; kind=""; name=""; ns=""}
+    END{if(kind==k)print ns"/"name}' | sort | tr '\n' ' '
+}
+pull_list() {  # pull_list <template> -- helm args: the imagePullSecrets names, in order
+  local t=$1; shift 2
+  render --show-only "$t" "$@" | awk '
+    /imagePullSecrets:/{p=1; next}
+    p && /- name: /{sub(/.*- name: /,""); printf "%s ", $0; next}
+    p {p=0}'
+}
+env_value() {  # env_value <template> <name> -- helm args
+  local t=$1 name=$2; shift 3
+  render --show-only "$t" "$@" | grep -A1 -E "^            - name: $name\$" | sed -n 's/^              value: //p'
+}
+
+# -- on by default ----------------------------------------------------------------------
+expect "values.yaml: managedByIssTech defaults to true" \
+  bash -c "grep -A40 '^imageCredentials:' values.yaml | grep -qE '^  managedByIssTech: true'"
+expect "default: the Secret in the release namespace and in sp-restore-tests" \
+  test "$(objects Secret --)" = "issassist/isstech-managed-pull sp-restore-tests/isstech-managed-pull "
+expect "default: the Secrets are dockerconfigjson with no credential in them" \
+  test "$(render --show-only $M | grep -c '^type: kubernetes.io/dockerconfigjson$')/$(render --show-only $M | grep -c '^  .dockerconfigjson: eyJhdXRocyI6e319$')" = "2/2"
+expect "default: a Role in each namespace" \
+  test "$(objects Role --)" = "issassist/api-managed-pull sp-restore-tests/api-managed-pull "
+expect "default: a RoleBinding in each namespace" \
+  test "$(objects RoleBinding --)" = "issassist/api-managed-pull sp-restore-tests/api-managed-pull "
+
+rbac=$(render --show-only "$M")
+expect "each Role: secrets only" \
+  test "$(grep -c '^    resources: \["secrets"\]$' <<<"$rbac")/$(grep -c 'resources:' <<<"$rbac")" = "2/2"
+expect "each Role: exactly the managed Secret, by name" \
+  test "$(grep -c '^    resourceNames: \["isstech-managed-pull"\]$' <<<"$rbac")/$(grep -c 'resourceNames:' <<<"$rbac")" = "2/2"
+expect "each Role: get, update and patch, nothing else" \
+  test "$(grep -c '^    verbs: \["get", "update", "patch"\]$' <<<"$rbac")/$(grep -c 'verbs:' <<<"$rbac")" = "2/2"
+expect "no Role grants create, list, watch or delete" \
+  bash -c '! grep -E "verbs:.*(create|list|watch|delete|\"\*\")" <<<"$1"' _ "$rbac"
+expect "each RoleBinding: the API's ServiceAccount of the release, to that Role" \
+  test "$(grep -c '^    name: api$' <<<"$rbac")/$(grep -c '^    namespace: issassist$' <<<"$rbac")/$(grep -A2 '^roleRef:' <<<"$rbac" | grep -c 'kind: Role$')" = "2/2/2"
+
+# -- pull Secret order (K3) ------------------------------------------------------------
+for t in templates/issassist/api/deployment.yaml templates/issassist/webgui/deployment.yaml \
+         templates/issassist/tsm-agent/deployment.yaml templates/issassist/tsm-agent/serviceaccount.yaml; do
+  expect "$t: own pull Secret first, managed second" \
+    test "$(pull_list "$t" --)" = "isstech-repository-auth isstech-managed-pull "
+  expect "$t: existingSecret first, managed second" \
+    test "$(pull_list "$t" -- --set imageCredentials.existingSecret=ghcr-pull)" = "ghcr-pull isstech-managed-pull "
+done
+expect "CronJobs: own first, managed second" \
+  test "$(pull_list templates/cronjobs.yaml -- --set tsmAgent.sync.useCronJobs=true --set tsmAgent.grpc.tls.enabled=false)" = "isstech-repository-auth isstech-managed-pull isstech-repository-auth isstech-managed-pull "
+expect "image references are unchanged by the switch" \
+  test "$(render | grep -E '^ +image: ' | sort | sha256sum)" = "$(render --set imageCredentials.managedByIssTech=false | grep -E '^ +image: ' | sort | sha256sum)"
+
+# -- what the API and the agent are told -----------------------------------------------
+expect "API: managed on" test "$(env_value $API IA_REGISTRY_CREDENTIAL_MANAGED --)" = '"true"'
+expect "API: the Secret's name" test "$(env_value $API IA_REGISTRY_CREDENTIAL_SECRET --)" = '"isstech-managed-pull"'
+expect "API: both namespaces" \
+  test "$(env_value $API IA_REGISTRY_CREDENTIAL_NAMESPACES --)" = '"issassist,sp-restore-tests"'
+expect "agent: the restore-test pods get the managed Secret second" \
+  test "$(env_value $AGENT IA_K8S_RESTORE_TEST_IMAGE_PULL_SECRET --)/$(env_value $AGENT IA_K8S_RESTORE_TEST_MANAGED_PULL_SECRET --)" = '"isstech-repository-auth"/"isstech-managed-pull"'
+
+# -- no cluster-scoped objects: release namespace only ---------------------------------
+expect "clusterScoped.create=false: the release namespace only" \
+  test "$(objects Secret -- --set clusterScoped.create=false)/$(objects Role -- --set clusterScoped.create=false)" = "issassist/isstech-managed-pull /issassist/api-managed-pull "
+expect "clusterScoped.create=false: the API is told the release namespace only" \
+  test "$(env_value $API IA_REGISTRY_CREDENTIAL_NAMESPACES -- --set clusterScoped.create=false)" = '"issassist"'
+expect "clusterScoped.create=false: the agent is not told a Secret it has none of" \
+  test "$(env_value $AGENT IA_K8S_RESTORE_TEST_MANAGED_PULL_SECRET -- --set clusterScoped.create=false)" = ""
+expect "api.enabled=false: the Secrets, no Role for an account that does not exist" \
+  test "$(objects Role -- --set api.enabled=false)" = ""
+
+# -- off ---------------------------------------------------------------------------------
+off=(--set imageCredentials.managedByIssTech=false)
+expect "off: nothing of it is rendered" test -z "$(render --show-only $M "${off[@]}" | grep '^kind:')"
+expect "off: no object anywhere is named isstech-managed-pull" \
+  bash -c '! helm template t . --namespace issassist --set imageCredentials.managedByIssTech=false | grep -q isstech-managed-pull'
+expect "off: the API is told managed is off, and nothing else" \
+  test "$(env_value $API IA_REGISTRY_CREDENTIAL_MANAGED -- "${off[@]}")/$(env_value $API IA_REGISTRY_CREDENTIAL_SECRET -- "${off[@]}")" = '"false"/'
+expect "off: chart pods list only their own pull Secret" \
+  test "$(pull_list $API -- "${off[@]}")" = "isstech-repository-auth "
+expect "off: a string \"false\" is off too" \
+  test -z "$(render --show-only $M --set-string imageCredentials.managedByIssTech=false | grep '^kind:')"
+expect "--reuse-values from a release without the key: on" \
+  test "$(objects Secret -- --set imageCredentials.managedByIssTech=null)" = "issassist/isstech-managed-pull sp-restore-tests/isstech-managed-pull "
+if render --set imageCredentials.existingSecret=isstech-managed-pull | grep -q 'must not be isstech-managed-pull'; then
+  ok "refused: existingSecret named like the managed Secret"; else bad "refused: existingSecret named like the managed Secret"; fi
+
+exit $fail

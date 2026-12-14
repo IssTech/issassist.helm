@@ -739,6 +739,18 @@ imageCredentials:
   # secret scanner ever sees it, because it is not in a repository.
   existingSecret: ""
 
+  # The image-pull key IssTech manages for this installation (isstech-issues#643).
+  # true: the chart creates an empty pull Secret `isstech-managed-pull` in this
+  # namespace (and in sp-restore-tests), and the API fills it with a key of this
+  # installation's own that the IssTech Dashboard delivers in the daily exchange,
+  # renews before it expires and can revoke. Pods list your own pull Secret above
+  # first and this one second, so your own credential keeps working as it does.
+  # The API may read and change exactly that Secret, nothing else. A Dark Site, or
+  # an installation without a Dashboard connection, gets no key; the Secret stays
+  # empty and is harmless.
+  # false: none of this is rendered; only your own pull Secret is used.
+  managedByIssTech: true
+
   # DEPRECATED, kept so existing installs keep working. Used only when
   # existingSecret is empty. Prefer the option above; a token here is stored in
   # plaintext as described.

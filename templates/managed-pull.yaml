@@ -1,0 +1,80 @@
+{{/*
+The image-pull key IssTech manages for this installation (isstech-issues#643 step 2,
+imageCredentials.managedByIssTech, on by default).
+
+* A Secret `isstech-managed-pull` (kubernetes.io/dockerconfigjson) in the release
+  namespace, and in sp-restore-tests where the chart renders the restore-test RBAC.
+  The chart creates it with no credential in it (`{"auths":{}}`). The API writes the
+  per-installation key the IssTech Dashboard delivers in its daily exchange.
+* What the API has written is kept on `helm upgrade`: the data is read back with
+  `lookup` and rendered as it is. Where `lookup` cannot read the cluster (helm template,
+  a client-side dry run, a GitOps renderer) the Secret renders empty, and the API writes
+  the key again at the next exchange with the Dashboard: it compares what the Secret
+  holds with the key it has, every time.
+* A Role and RoleBinding per namespace let the API's ServiceAccount get, update and
+  patch exactly that Secret, by name. No create, list, watch or delete, and no other
+  Secret.
+
+Pods the chart runs list this Secret second, after the installation's own pull Secret
+(issassist.imagePullSecrets). Image references are unchanged.
+*/}}
+{{- $name := include "issassist.managedPullSecret" . }}
+{{- if $name }}
+{{- $namespaces := list .Release.Namespace }}
+{{- if include "issassist.managedPullInRestoreTests" . }}
+{{- $namespaces = append $namespaces "sp-restore-tests" }}
+{{- end }}
+{{- range $ns := $namespaces }}
+{{- $data := (printf "{\"auths\":{}}" | b64enc) }}
+{{- $existing := lookup "v1" "Secret" $ns $name }}
+{{- if and $existing (eq (toString $existing.type) "kubernetes.io/dockerconfigjson") }}
+{{- $kept := index ($existing.data | default dict) ".dockerconfigjson" | default "" }}
+{{- if $kept }}
+{{- $data = $kept }}
+{{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: issassist
+    app.kubernetes.io/component: managed-pull
+type: kubernetes.io/dockerconfigjson
+data:
+  .dockerconfigjson: {{ $data }}
+{{- if $.Values.api.enabled }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: api-managed-pull
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: api
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: [{{ $name | quote }}]
+    verbs: ["get", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: api-managed-pull
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: api
+subjects:
+  - kind: ServiceAccount
+    name: api
+    namespace: {{ $.Release.Namespace }}
+roleRef:
+  kind: Role
+  name: api-managed-pull
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}
+{{- end }}
+{{- end }}

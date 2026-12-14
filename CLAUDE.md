@@ -49,8 +49,15 @@ namespace, or run `helm get values`, can read the token, and **no repository sec
 ever sees it** because it is not in a repository. A live token was found sitting in
 staging's release values in 2026-09; that is why the option exists.
 
-The pull-secret name is resolved through `issassist.imagePullSecretName` in all six places
-that reference it, so the two paths cannot drift apart.
+The pull-secret name is resolved through `issassist.imagePullSecretName`, and chart pods
+list it through `issassist.imagePullSecrets`, so the two paths cannot drift apart.
+
+`imageCredentials.managedByIssTech` (default `true`, #643 step 2) adds a second pull
+Secret, `isstech-managed-pull`, which the API fills with the per-installation key the
+IssTech Dashboard delivers. It is always listed **after** the installation's own Secret,
+and the API's Role may get/update/patch exactly that Secret by name. Its data survives
+`helm upgrade` through `lookup`; see `templates/managed-pull.yaml` and
+`docs/projects/2026-12-14-managed-pull-key.md`.
 
 ## IssTech dashboard connection
 
