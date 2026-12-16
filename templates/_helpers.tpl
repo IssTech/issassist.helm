@@ -20,6 +20,88 @@ Two ways to supply registry credentials:
 {{- end }}
 
 {{/*
+The pull Secret IssTech manages for this installation (isstech-issues#643 step 2), or ""
+when imageCredentials.managedByIssTech is false.
+
+The chart creates it empty; the API fills it with the per-installation key the IssTech
+Dashboard delivers in its daily exchange (templates/managed-pull.yaml). On by default:
+only a literal `false` switches it off, so an upgrade with --reuse-values from a release
+without the key gets it too. The installation's own pull Secret (above) always comes
+first; this one is second (K3).
+*/}}
+{{- define "issassist.managedPullSecret" -}}
+{{- $creds := .Values.imageCredentials | default dict -}}
+{{- if not (and (hasKey $creds "managedByIssTech") (eq (toString $creds.managedByIssTech) "false")) -}}
+{{- if eq (include "issassist.imagePullSecretName" .) "isstech-managed-pull" -}}
+{{- fail "imageCredentials.existingSecret must not be isstech-managed-pull: that name is the Secret IssTech manages" -}}
+{{- end -}}
+{{- $_ := include "issassist.managedRegistry" . -}}
+isstech-managed-pull
+{{- end -}}
+{{- end }}
+
+{{/*
+The one registry host a managed key may be for (imageCredentials.managedRegistry),
+hostname[:port] in lowercase, with no scheme or path. The API refuses a delivered key
+for any other host. Fails the render when the managed key is on and this is not a host.
+A release whose values predate the key (`--reuse-values`) gets the default; a value set
+to "" is refused.
+*/}}
+{{- define "issassist.managedRegistry" -}}
+{{- $creds := .Values.imageCredentials | default dict -}}
+{{- $registry := "registry.isstech.io" -}}
+{{- if and (hasKey $creds "managedRegistry") (not (kindIs "invalid" $creds.managedRegistry)) -}}
+{{- $registry = toString $creds.managedRegistry -}}
+{{- end -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*(:[0-9]{1,5})?$" $registry) -}}
+{{- fail "imageCredentials.managedRegistry must be a registry hostname[:port] in lowercase, e.g. registry.isstech.io (no scheme, no path)" -}}
+{{- end -}}
+{{- $registry -}}
+{{- end }}
+
+{{/*
+A managed-key time limit in seconds (imageCredentials.managedTimeouts.<key>), as a
+string, or the default when unset. Fails the render for anything but a positive number
+up to the maximum; the API applies the same limits.
+Call with (list . "<key>" <default> <max>).
+*/}}
+{{- define "issassist.managedTimeout" -}}
+{{- $root := index . 0 -}}{{- $key := index . 1 -}}{{- $default := index . 2 -}}{{- $max := index . 3 -}}
+{{- $timeouts := (($root.Values.imageCredentials | default dict).managedTimeouts) | default dict -}}
+{{- $value := $default -}}
+{{- if and (hasKey $timeouts $key) (not (kindIs "invalid" (index $timeouts $key))) -}}
+{{- $value = toString (index $timeouts $key) -}}
+{{- end -}}
+{{- if or (not (regexMatch "^[0-9]+(\\.[0-9]+)?$" $value)) (le (float64 $value) 0.0) (gt (float64 $value) (float64 $max)) -}}
+{{- fail (printf "imageCredentials.managedTimeouts.%s must be a number of seconds above 0 and at most %v" $key $max) -}}
+{{- end -}}
+{{- $value -}}
+{{- end }}
+
+{{/*
+Whether the managed pull Secret is also rendered in sp-restore-tests: where the chart
+renders the restore-test RBAC (templates/issassist/tsm-agent/restore-tests.yaml).
+"true" or "".
+*/}}
+{{- define "issassist.managedPullInRestoreTests" -}}
+{{- if and (include "issassist.managedPullSecret" .) .Values.clusterScoped.create .Values.tsmAgent.enabled -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+The imagePullSecrets entries of a pod the chart runs in the release namespace: the
+installation's own Secret first, then the managed one when it is on (K3). Use with
+nindent at the list's position.
+*/}}
+{{- define "issassist.imagePullSecrets" -}}
+- name: {{ include "issassist.imagePullSecretName" . }}
+{{- with include "issassist.managedPullSecret" . }}
+- name: {{ . }}
+{{- end }}
+{{- end }}
+
+{{/*
 The IssTech Dashboard address this installation reports to (IA-0084, #621), or "" for
 none. Every template that renders part of the connection gates on this, never on
 `api.issTechConnect.url` directly, so the rules cannot drift apart:

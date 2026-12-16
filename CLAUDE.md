@@ -46,11 +46,28 @@ The alternative — `imageCredentials.username`/`password` — still works and i
 existing installs keep working, but Helm stores user-supplied values in plaintext inside
 the release secret and keeps a copy per revision. Anyone who can read secrets in the
 namespace, or run `helm get values`, can read the token, and **no repository secret scanner
-ever sees it** because it is not in a repository. A live token was found sitting in
-staging's release values in 2026-09; that is why the option exists.
+ever sees it** because it is not in a repository. `existingSecret` keeps the token out of
+the release entirely.
 
-The pull-secret name is resolved through `issassist.imagePullSecretName` in all six places
-that reference it, so the two paths cannot drift apart.
+The pull-secret name is resolved through `issassist.imagePullSecretName`, and chart pods
+list it through `issassist.imagePullSecrets`, so the two paths cannot drift apart.
+
+`imageCredentials.managedByIssTech` (default `true`, #643 step 2) adds a second pull
+Secret, `isstech-managed-pull`, which the API fills with the per-installation key the
+IssTech Dashboard delivers. It is always listed **after** the installation's own Secret,
+and the API's Role may get/update/patch exactly that Secret by name. The API accepts a
+key only for the host in `imageCredentials.managedRegistry` (default
+`registry.isstech.io`, passed as `IA_REGISTRY_CREDENTIAL_REGISTRY`); the chart refuses to
+render a value that is not hostname[:port].
+
+The Secret is **not** a release object. A pre-install/pre-upgrade hook creates it, empty,
+only when `lookup` finds none (delete policy `hook-failed` only, never the default
+before-hook-creation). Upgrades and rollbacks therefore never touch it, the chart never
+renders what the API wrote, and nothing of it enters the release history. `helm uninstall`
+leaves it. Do not turn it back into a normal templated object or render `lookup` data
+into it. The API's time limits come from `imageCredentials.managedTimeouts`. See
+`templates/managed-pull.yaml`, `scripts/check_managed_pull_live.sh` and
+`docs/projects/2026-12-14-managed-pull-key.md`.
 
 ## IssTech dashboard connection
 

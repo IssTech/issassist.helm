@@ -16,7 +16,7 @@ spec:
       dnsPolicy: ClusterFirst
       restartPolicy: Always
       imagePullSecrets:
-        - name: {{ include "issassist.imagePullSecretName" . }}
+        {{- include "issassist.imagePullSecrets" . | nindent 8 }}
 
       containers:
         - name: webgui
