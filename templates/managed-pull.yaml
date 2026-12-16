@@ -6,7 +6,10 @@ imageCredentials.managedByIssTech, on by default).
   namespace, and in sp-restore-tests where the chart renders the restore-test RBAC. The
   API writes the per-installation key the IssTech Dashboard delivers into it.
 * The chart only ever creates it, empty (`{"auths":{}}`), and only when it is not there:
-  a pre-install/pre-upgrade hook, rendered when `lookup` finds no such Secret. It is not
+  a hook, rendered when `lookup` finds no such Secret. pre-install/pre-upgrade in the
+  release namespace (it exists before Helm starts); post-install/post-upgrade in
+  sp-restore-tests, because that Namespace is itself a release object and does not exist
+  yet when pre-install hooks run on a first install. It is not
   a release object, so `helm upgrade` and `helm rollback` never touch it and what the API
   writes is never in the release history (`helm get manifest`, `helm history`).
   `hook-failed` as the only delete policy: Helm's default for hooks
@@ -42,7 +45,11 @@ metadata:
     app.kubernetes.io/name: issassist
     app.kubernetes.io/component: managed-pull
   annotations:
+    {{- if eq $ns $.Release.Namespace }}
     helm.sh/hook: pre-install,pre-upgrade
+    {{- else }}
+    helm.sh/hook: post-install,post-upgrade
+    {{- end }}
     helm.sh/hook-weight: "-10"
     helm.sh/hook-delete-policy: hook-failed
 type: kubernetes.io/dockerconfigjson

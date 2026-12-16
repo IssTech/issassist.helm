@@ -10,7 +10,7 @@ off, so an upgrade with `--reuse-values` from an older release gets it too) rend
 
 | Object | Namespace | Purpose |
 |---|---|---|
-| Secret `isstech-managed-pull` (`kubernetes.io/dockerconfigjson`) | release; `sp-restore-tests` when `clusterScoped.create` and `tsmAgent.enabled` | A pre-install/pre-upgrade **hook**, rendered only when `lookup` finds none, with `{"auths":{}}`; the API writes the delivered key into it |
+| Secret `isstech-managed-pull` (`kubernetes.io/dockerconfigjson`) | release; `sp-restore-tests` when `clusterScoped.create` and `tsmAgent.enabled` | A **hook** (pre-install/pre-upgrade in the release namespace, post-install/post-upgrade in `sp-restore-tests`, whose Namespace is a release object), rendered only when `lookup` finds none, with `{"auths":{}}`; the API writes the delivered key into it |
 | Role + RoleBinding `api-managed-pull` | same | ServiceAccount `api`: `get`, `update`, `patch` on `resourceNames: [isstech-managed-pull]` only |
 
 Helpers in `_helpers.tpl`:
@@ -33,7 +33,7 @@ The TSM agent gets `IA_K8S_RESTORE_TEST_MANAGED_PULL_SECRET` only where the Secr
 `sp-restore-tests`; it lists it after `IA_K8S_RESTORE_TEST_IMAGE_PULL_SECRET` on the
 restore-test pods (issassist-tsm-agent, same branch).
 
-## Keeping the key across upgrades: a hook, created once (M2, owner 2026/12/14)
+## Keeping the key across upgrades: a hook, created once (#643, owner 2026/12/14)
 
 The first version rendered the Secret as a release object and kept the API's data by
 rendering `lookup`'s result back into it. A live test with Helm 4.2 showed the cost:
@@ -41,7 +41,7 @@ the key was in every later release revision (`helm get manifest`, `helm history`
 10), and `helm rollback` failed with a server-side-apply conflict on
 `.data..dockerconfigjson` once the API had written it.
 
-Now the Secret is a `pre-install,pre-upgrade` hook, rendered only when
+Now the Secret is a hook (`pre-install,pre-upgrade` in the release namespace; `post-install,post-upgrade` in `sp-restore-tests`, so a first install that also creates that Namespace works), rendered only when
 `lookup "v1" "Secret"` finds no such Secret in that namespace, and always with the empty
 config. Hook objects are not release objects, so:
 

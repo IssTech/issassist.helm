@@ -54,7 +54,7 @@ type: application
 version: 0.0.0-check
 EOF
 cp "$here/values.yaml" "$chart/values.yaml"
-cp "$here/templates/_helpers.tpl" "$here/templates/managed-pull.yaml" "$chart/templates/"
+cp "$here/templates/_helpers.tpl" "$here/templates/managed-pull.yaml" "$here/templates/namespaces.yaml" "$chart/templates/"
 
 h() {  # helm against the throwaway cluster, in the release namespace
   # shellcheck disable=SC2086
@@ -126,5 +126,22 @@ expect "uninstall: the Secret is left, as documented" test "$(data)" = "$cfg"
 $K -n "$REL" delete secret "$SECRET" >/dev/null 2>&1 \
   && ok "manual cleanup: kubectl -n $REL delete secret $SECRET" \
   || bad "manual cleanup: kubectl -n $REL delete secret $SECRET"
+
+# -- a first install that also creates sp-restore-tests (clusterScoped.create=true) --------
+# The Namespace is a release object, so the sp-restore-tests copy must be a post-* hook:
+# a pre-install hook there fails with "namespaces not found". Skipped when the cluster
+# already has sp-restore-tests (the release would not own it).
+if $K get namespace sp-restore-tests >/dev/null 2>&1; then
+  echo "skip first install with clusterScoped.create=true: sp-restore-tests already exists"
+else
+  rt() { $K -n "$1" get secret "$SECRET" -o jsonpath='{.data.\.dockerconfigjson}' 2>/dev/null | base64 -d 2>/dev/null; }
+  if h install "$REL" "$chart" --set clusterScoped.create=true --wait --timeout 2m >/dev/null; then
+    ok "first install with clusterScoped.create=true"; else bad "first install with clusterScoped.create=true"; fi
+  expect "both namespaces: the Secret exists and is empty" \
+    test "$(rt "$REL")/$(rt sp-restore-tests)" = "$EMPTY/$EMPTY"
+  h uninstall "$REL" --wait --timeout 2m >/dev/null 2>&1
+  $K delete namespace sp-restore-tests --wait=true --timeout=120s >/dev/null 2>&1
+  $K -n "$REL" delete secret "$SECRET" >/dev/null 2>&1
+fi
 
 exit $fail

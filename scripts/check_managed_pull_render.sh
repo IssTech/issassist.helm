@@ -9,7 +9,7 @@
 #     the restore-test pods get both through the agent's environment;
 #   * the API is told the Secret, its namespaces and the one registry a key may be for;
 #   * managedByIssTech: false renders none of it.
-#   * the Secret is a pre-install/pre-upgrade hook rendered only when `lookup` finds none,
+#   * the Secret is a hook (pre-* in the release namespace, post-* in sp-restore-tests) rendered only when `lookup` finds none,
 #     never deleted before hook creation, and nothing read from the cluster is rendered;
 #   * the API's time limits (imageCredentials.managedTimeouts).
 # That install/upgrade/rollback keep what the API wrote, and that it never enters the
@@ -57,10 +57,12 @@ expect "default: a Role in each namespace" \
 expect "default: a RoleBinding in each namespace" \
   test "$(objects RoleBinding --)" = "issassist/api-managed-pull sp-restore-tests/api-managed-pull "
 
-# -- the Secret is created once, by a hook, and never carries the key (M2) ----------------
+# -- the Secret is created once, by a hook, and never carries the key (#643) ----------------
 hooks=$(render --show-only "$M" | awk '/^---/{if(k=="Secret")print b; b=""; k=""} {b=b"\n"$0} /^kind: /{k=$2} END{if(k=="Secret")print b}')
-expect "each Secret: a pre-install,pre-upgrade hook" \
-  test "$(grep -c '^    helm.sh/hook: pre-install,pre-upgrade$' <<<"$hooks")" = "2"
+expect "release namespace Secret: a pre-install,pre-upgrade hook" \
+  test "$(grep -c '^    helm.sh/hook: pre-install,pre-upgrade$' <<<"$hooks")" = "1"
+expect "sp-restore-tests Secret: a post-install,post-upgrade hook (its Namespace is a release object)" \
+  bash -c 'grep -A12 "namespace: sp-restore-tests" <<<"$1" | grep -qx "    helm.sh/hook: post-install,post-upgrade"' _ "$hooks"
 expect "each Secret: deleted only if the hook failed (never before-hook-creation)" \
   test "$(grep -c '^    helm.sh/hook-delete-policy: hook-failed$' <<<"$hooks")/$(grep -c 'before-hook-creation' <<<"$hooks")" = "2/0"
 expect "the Roles and RoleBindings are release objects, not hooks" \

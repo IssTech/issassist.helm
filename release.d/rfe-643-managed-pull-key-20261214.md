@@ -36,7 +36,7 @@ date: 2026/12/14
     `imageCredentials.managedByIssTech: false` to render none of it; only your own pull
     Secret is used then.
   - The chart creates the Secret **once**, empty, when it does not exist yet (a
-    pre-install/pre-upgrade hook). `helm upgrade` and `helm rollback` never change it,
+    install/upgrade hook). `helm upgrade` and `helm rollback` never change it,
     and the key the API writes is never part of the Helm release history.
   - **`helm uninstall` leaves the Secret**, and so does switching
     `managedByIssTech` to `false`. To remove it:
