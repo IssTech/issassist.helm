@@ -75,6 +75,25 @@ Consequences, documented in release.d:
 the API (issassist-api#255). The chart refuses anything but a positive number within
 600 / 3600; a release whose values predate the key gets the defaults.
 
+## Decommissioning an installation (#653, 2026/12/17)
+
+The key lives in two places, and uninstalling the chart removes neither:
+
+1. **In the Dashboard, where it was issued.** It stays valid until it is revoked or the
+   installation loses its entitlement. **Revoke it first: Installationer → Image-nycklar →
+   Dra in.**
+2. **In the Secret `isstech-managed-pull`**, in the release namespace and, where the chart
+   rendered it, in `sp-restore-tests`. It is a hook object (see above), so **`helm
+   uninstall` leaves it behind by design. Delete it in both namespaces:**
+   `kubectl -n <release namespace> delete secret isstech-managed-pull` and
+   `kubectl -n sp-restore-tests delete secret isstech-managed-pull`.
+
+Revoke before deleting: a deleted Secret takes the key off this cluster, but only revoking
+makes a copy taken from it (a backup of the namespace, an exported manifest) useless.
+
+**Right after an immediate enroll, the notification bell may show a key warning for up to
+a day, until the next poll.** It clears at the next daily exchange with the Dashboard.
+
 ## Checks
 
 - `scripts/check_managed_pull_render.sh` (CI, with the other render checks): objects,
