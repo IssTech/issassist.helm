@@ -582,6 +582,19 @@ tsmAgent:
     #   "none" pull without one (an image the nodes can pull anonymously, or a
     #          Dark Site mirror that needs no login).
     imagePullSecret: ""
+    # Linux capabilities the restore test pod gets back after dropping all of them
+    # (isstech-issues#685). The pod also runs with seccomp RuntimeDefault and cannot
+    # gain privileges. The default holds those a restore of files as root uses: set
+    # the owner (CHOWN), the permissions and times of files it does not own
+    # (DAC_OVERRIDE, FOWNER), setuid/setgid bits (FSETID), device files (MKNOD) and
+    # file capabilities (SETFCAP). If restore tests fail with "permission denied" or
+    # "operation not permitted", add the capability they need. The list replaces
+    # the default, so repeat the names you keep. Only these 13 names are accepted:
+    # AUDIT_WRITE CHOWN DAC_OVERRIDE FOWNER FSETID KILL MKNOD NET_BIND_SERVICE
+    # SETFCAP SETGID SETPCAP SETUID SYS_CHROOT (all of them = what a container gets
+    # without this setting). [] gives back none. Removed (null): the agent's default,
+    # which is the list below.
+    capabilities: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, MKNOD, SETFCAP]
     # Storage class for restore test volumes.
     # Recommendation: prioritize capacity over random I/O performance.
     storageClass: ~
