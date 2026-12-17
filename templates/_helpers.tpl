@@ -365,9 +365,10 @@ key (aiAnalysis.providers.local.clientTls, its own fsGroup) or the restore-test 
 {{- define "issassist.apiFsGroup" -}}
 {{- $llmTls := include "issassist.llmClientTls" . | fromJson -}}
 {{- $rtAuto := include "issassist.restoreTestAutoRegister" . | fromJson -}}
+{{- $pkg := include "issassist.supportPackages" . | fromJson -}}
 {{- if $llmTls.secretName -}}
 {{- $llmTls.fsGroup -}}
-{{- else if $rtAuto.secretName -}}
+{{- else if or $rtAuto.secretName $pkg.enabled -}}
 1000
 {{- end -}}
 {{- end }}
@@ -519,4 +520,92 @@ while kill -0 "$server" 2>/dev/null; do
 done
 kill "$watcher" 2>/dev/null
 exit "$rc"
+{{- end }}
+
+{{/*
+Support packages (support.packages, isstech-issues#658) as JSON: {"enabled": bool,
+"claim": the PVC's name, "create": whether the chart creates it, "hosts": the storage
+hosts as one comma-separated string, "keepDays"/"maxCount"/"maxGb": strings ("" = the
+API's default), "resources": the API container's resources or {}}.
+Missing (an upgrade with --reuse-values from a chart without the key) is off. Anything
+but true or false for `enabled` stops the render, like a storage host that is not a
+plain host name: a typo must never widen where a support package may be uploaded.
+*/}}
+{{- define "issassist.supportPackages" -}}
+{{- $p := ((.Values.support | default dict).packages | default dict) -}}
+{{- $on := $p.enabled -}}
+{{- if and (not (kindIs "invalid" $on)) (not (kindIs "bool" $on)) -}}
+{{- fail "support.packages.enabled must be true or false." -}}
+{{- end -}}
+{{- $out := dict "enabled" false -}}
+{{- if $on -}}
+{{- $claim := ($p.existingClaim | default "" | toString | trim) -}}
+{{- if and $claim (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,251}[a-z0-9])?$" $claim)) -}}
+{{- fail "support.packages.existingClaim must be the name of a PersistentVolumeClaim (lower-case letters, digits and '-')." -}}
+{{- end -}}
+{{- /* Every PVC this chart renders. Naming one of them would mount another
+       component's data on the API (a database), or, for api-support-packages, make the
+       chart stop rendering its own PVC and Helm delete it with the packages on it.
+       Add a name here when a PVC is added; check_support_packages_render.sh fails
+       when a rendered PVC is missing from this list. */ -}}
+{{- $chartClaims := list "api-postgres" "api-valkey" "api-support-packages" "tsm-agent-postgres" "tsm-agent-valkey" "superset-postgres" "superset-valkey" "webgui-static-files" "pgadmin" -}}
+{{- if has $claim $chartClaims -}}
+{{- fail (printf "support.packages.existingClaim must be a PVC you created for support packages, not one this chart manages (%s)." $claim) -}}
+{{- end -}}
+{{- if and (not $claim) (not ($p.size | default "" | toString | trim)) -}}
+{{- fail "support.packages.size is needed when support.packages.existingClaim is empty." -}}
+{{- end -}}
+{{- $hosts := list -}}
+{{- range $raw := splitList "," ($p.storageHosts | default "" | toString) -}}
+{{- $h := $raw | trim | lower | trimSuffix "." -}}
+{{- if $h -}}
+{{- if not (regexMatch "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\\.)+[a-z]([-a-z0-9]{0,61}[a-z0-9])?$" $h) -}}
+{{- fail "support.packages.storageHosts takes host names only, comma-separated: no '*', scheme, port, path or IP address." -}}
+{{- end -}}
+{{- $hosts = append $hosts $h -}}
+{{- end -}}
+{{- end -}}
+{{- range $k := list "keepDays" "maxCount" "maxGb" -}}
+{{- $v := (index $p $k) | default "" | toString | trim -}}
+{{- if and $v (not (regexMatch "^[1-9][0-9]{0,5}$" $v)) -}}
+{{- fail (printf "support.packages.%s must be a whole number above 0, or empty for the default." $k) -}}
+{{- end -}}
+{{- $_ := set $out $k $v -}}
+{{- end -}}
+{{- /* The volume must hold maxGb of kept packages plus one being written: a mismatch
+       is how a customer's volume fills up. Checked whenever the chart sizes the volume
+       (no existingClaim). An unset maxGb is the API's default, so `size: 10Gi` alone is
+       refused too. size is whole Gi then, so the comparison cannot be fooled by a unit.
+       $apiMaxGb mirrors issassist-api's default for IA_SUPPORT_PACKAGE_MAX_GB
+       (src/issassist/support/package_store.py); change both together. */ -}}
+{{- $apiMaxGb := 20 -}}
+{{- if not $claim -}}
+{{- $maxGb := ternary (atoi $out.maxGb) $apiMaxGb (ne $out.maxGb "") -}}
+{{- $size := ($p.size | default "" | toString | trim) -}}
+{{- if not (regexMatch "^[1-9][0-9]{0,5}Gi$" $size) -}}
+{{- fail (printf "support.packages.size must be whole Gi (e.g. 32Gi); got %q. Or name your own PVC in support.packages.existingClaim." $size) -}}
+{{- end -}}
+{{- if lt (atoi (trimSuffix "Gi" $size)) (add $maxGb 10) -}}
+{{- fail (printf "support.packages.size (%s) must be at least maxGb + 10 Gi (%dGi, maxGb %d%s): the volume holds maxGb of packages plus one being written." $size (add $maxGb 10) $maxGb (ternary "" ", the API's default" (ne $out.maxGb ""))) -}}
+{{- end -}}
+{{- end -}}
+{{- $res := dict -}}
+{{- range $kind, $set := ($p.resources | default dict) -}}
+{{- $clean := dict -}}
+{{- range $name, $q := ($set | default dict) -}}
+{{- if ($q | default "" | toString | trim) -}}
+{{- $_ := set $clean $name ($q | toString | trim) -}}
+{{- end -}}
+{{- end -}}
+{{- if $clean -}}
+{{- $_ := set $res $kind $clean -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $out "enabled" true -}}
+{{- $_ := set $out "claim" ($claim | default "api-support-packages") -}}
+{{- $_ := set $out "create" (not $claim) -}}
+{{- $_ := set $out "hosts" (join "," $hosts) -}}
+{{- $_ := set $out "resources" $res -}}
+{{- end -}}
+{{- $out | toJson -}}
 {{- end }}
