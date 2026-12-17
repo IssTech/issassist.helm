@@ -340,9 +340,11 @@ api:
   # Setting it also trusts X-Forwarded-Proto, so re-test SSO/SAML sign-in afterwards.
   forwardedAllowIps: ""
 
-  # The API container's securityContext (isstech-issues#682). Applied as written: loosen
-  # one key in your own values (`readOnlyRootFilesystem: false`) or remove one with
-  # `null`, and the rest stay. With the root filesystem read-only the API writes only to
+  # The API container's securityContext (isstech-issues#682). Set only the keys you want
+  # to change in your own values (`readOnlyRootFilesystem: false`); every other key keeps
+  # the hardened value below, also on an upgrade with --reuse-values. Remove a key with
+  # an empty string (`runAsUser: ""`): Helm drops a `null`, so null cannot remove one.
+  # With the root filesystem read-only the API writes only to
   # /app/data and /tmp (both emptyDir volumes the chart mounts) and, with
   # support.packages, its package volume. Set readOnlyRootFilesystem to false only if
   # something at your site writes elsewhere in the container (an extra file mounted or

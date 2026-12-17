@@ -358,29 +358,37 @@ name different Secrets. Read through `default dict` for --reuse-values from olde
 
 {{/*
 The API container's securityContext as YAML (api.securityContext, isstech-issues#682).
-values.yaml carries the hardened set and decides it; this template applies the map as
-it stands, so an operator can loosen one key (`readOnlyRootFilesystem: false`) or remove
-one (`runAsUser: null`) without forking. Missing altogether -- an upgrade with
---reuse-values from a chart without the key -- is the same hardened set, never "none".
+Starts from the hardened set below (the same as values.yaml) and overlays only the keys
+the operator sets, so `readOnlyRootFilesystem: false` loosens that one key and keeps the
+rest. This matters for an upgrade with --reuse-values: the old release's values have no
+api.securityContext, values.yaml's defaults are not merged in, and one --set would
+otherwise be the whole map (helm#65 review L1). A key set to "" is removed, e.g.
+`runAsUser: ""` where the platform assigns the user ID: Helm drops a `null` before the
+template sees it, so null cannot remove a key.
 runAsUser/runAsGroup are numeric because the image's USER is the name `issassist`:
 the kubelet cannot verify runAsNonRoot against a name and refuses to start the pod.
 A boolean key given as anything but true or false stops the render: a quoted "false"
 must not silently harden or loosen anything.
 */}}
 {{- define "issassist.apiSecurityContext" -}}
-{{- $sc := (.Values.api | default dict).securityContext -}}
-{{- if kindIs "invalid" $sc -}}
-{{- $sc = dict "runAsNonRoot" true "runAsUser" 1000 "runAsGroup" 1000
+{{- $in := (.Values.api | default dict).securityContext -}}
+{{- if kindIs "invalid" $in }}{{ $in = dict }}{{ end -}}
+{{- if not (kindIs "map" $in) -}}
+{{- fail "api.securityContext must be a map (a container securityContext), e.g. readOnlyRootFilesystem: false" -}}
+{{- end -}}
+{{- $sc := dict "runAsNonRoot" true "runAsUser" 1000 "runAsGroup" 1000
       "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true
       "capabilities" (dict "drop" (list "ALL"))
       "seccompProfile" (dict "type" "RuntimeDefault") -}}
-{{- end -}}
-{{- if not (kindIs "map" $sc) -}}
-{{- fail "api.securityContext must be a map (a container securityContext), e.g. readOnlyRootFilesystem: false" -}}
-{{- end -}}
-{{- range $k := list "runAsNonRoot" "allowPrivilegeEscalation" "readOnlyRootFilesystem" "privileged" -}}
-{{- if and (hasKey $sc $k) (not (kindIs "invalid" (get $sc $k))) (not (kindIs "bool" (get $sc $k))) -}}
+{{- range $k := keys $in | sortAlpha -}}
+{{- $v := get $in $k -}}
+{{- if or (kindIs "invalid" $v) (and (kindIs "string" $v) (eq $v "")) -}}
+{{- $_ := unset $sc $k -}}
+{{- else -}}
+{{- if and (has $k (list "runAsNonRoot" "allowPrivilegeEscalation" "readOnlyRootFilesystem" "privileged")) (not (kindIs "bool" $v)) -}}
 {{- fail (printf "api.securityContext.%s must be true or false" $k) -}}
+{{- end -}}
+{{- $_ := set $sc $k $v -}}
 {{- end -}}
 {{- end -}}
 {{- toYaml $sc -}}
