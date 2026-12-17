@@ -614,7 +614,8 @@ plain host name: a typo must never widen where a support package may be uploaded
 {{- if and $claim (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,251}[a-z0-9])?$" $claim)) -}}
 {{- fail "support.packages.existingClaim must be the name of a PersistentVolumeClaim (lower-case letters, digits and '-')." -}}
 {{- end -}}
-{{- /* Every PVC this chart renders. Naming one of them would mount another
+{{- /* Every PVC this chart renders, plus webgui-static-files, which charts before
+       1.6.0 created (still refused: an upgrade from such a chart deletes it). Naming one of them would mount another
        component's data on the API (a database), or, for api-support-packages, make the
        chart stop rendering its own PVC and Helm delete it with the packages on it.
        Add a name here when a PVC is added; check_support_packages_render.sh fails

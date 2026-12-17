@@ -21,6 +21,10 @@ per-component under real top-level keys. `values.yaml` has exactly these 13, in 
 Disabling `tsmAgent.enabled` removes its Deployment plus its dependent Postgres/Valkey
 resources (`templates/dependencies/tsm-agent-postgres/`, `templates/dependencies/tsm-agent-valkey/`).
 `pgAdmin.enabled` (default `false`) gates `templates/tools/pgadmin/` the same way.
+Its PVC is the exception on purpose: it carries `helm.sh/resource-policy: keep` and is
+still rendered while pgAdmin is off when a `pgadmin` PVC already exists (`lookup`), so
+switching pgAdmin off never deletes saved pgAdmin settings. Every PVC the chart renders
+must be mounted by something; `scripts/check_unused_pvcs_render.sh` enforces that.
 The `superset` subchart uses `condition: superset.enabled` in `Chart.yaml` — follow that
 pattern for any new conditional Helm dependency.
 

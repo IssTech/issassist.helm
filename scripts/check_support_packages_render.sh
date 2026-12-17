@@ -89,7 +89,9 @@ refused "existingClaim api-postgres stops the render" -- "${on[@]}" --set suppor
 pvcs=$(render -f ci/all-optional-values.yaml "${on[@]}" \
   --set-string "aiAnalysis.providers.local.ownInfrastructureUntil=$(date -u -d '+30 days' +%Y/%m/%d)" \
   | awk '/^kind: PersistentVolumeClaim/{f=1} f&&/^  name:/{print $2; f=0}' | sort -u)
-[ "$(wc -w <<<"$pvcs")" -ge 9 ] && echo "ok   the chart renders $(wc -w <<<"$pvcs") PVCs" || { echo "FAIL PVC list ($pvcs)"; fail=1; }
+# 8 since webgui-static-files stopped rendering; the helper still refuses that name,
+# which earlier charts created.
+[ "$(wc -w <<<"$pvcs")" -ge 8 ] && echo "ok   the chart renders $(wc -w <<<"$pvcs") PVCs" || { echo "FAIL PVC list ($pvcs)"; fail=1; }
 for c in $pvcs; do
   refused "existingClaim $c (rendered by the chart) stops the render" -- "${on[@]}" --set "support.packages.existingClaim=$c"
 done
