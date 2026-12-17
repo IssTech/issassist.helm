@@ -2,6 +2,7 @@
 {{- $llmTls := include "issassist.llmClientTls" . | fromJson }}
 {{- $rtAuto := include "issassist.restoreTestAutoRegister" . | fromJson }}
 {{- $fsGroup := include "issassist.apiFsGroup" . }}
+{{- $pkg := include "issassist.supportPackages" . | fromJson }}
 {{- $grpcTls := eq (include "issassist.agentGrpcTls" .) "true" }}
 {{- /* The CA bundle for the public-URL self-check (IA-0007 #372). Defaulted here, not
      only in values.yaml: an upgrade with --reuse-values keeps the old release's values,
@@ -53,10 +54,14 @@ spec:
       # group, which Kubernetes adds to the container's groups: the API reads it, any
       # other uid cannot (2026/11/27). Only with clientTls set, so an installation
       # without it renders as before (an OpenShift SCC may refuse a fixed fsGroup).
-      {{- else }}
+      {{- else if $rtAuto.secretName }}
       # The restore-test token (restore-test-key below, autoRegister) is mounted 0440 and
       # owned by this group, which Kubernetes adds to the container's groups: the API
       # reads it, any other uid cannot. Only with autoRegister on.
+      {{- else }}
+      # The support package volume (support-packages below, support.packages) is
+      # written by the API's user; this group makes it writable where the volume type
+      # applies fsGroup. Only with support.packages on.
       {{- end }}
       securityContext:
         fsGroup: {{ $fsGroup }}
@@ -82,6 +87,9 @@ spec:
               chown -R issassist:issassist /app/data/cert && \
               chmod 755 -R /app/data/cert && \
               chmod 600 /app/data/cert/api.key && \
+              {{- if $pkg.enabled }}
+              mkdir -p /var/lib/issassist/support/packages /var/lib/issassist/support/tmp && \
+              {{- end }}
               {{- if $grpcTls }}
               {{- /* The API's certificate is its client certificate to the agent (#642). */}}
               {{- include "issassist.certRenewalRestart" (dict "mounted" "/mnt/certs/tls.crt" "copy" "/app/data/cert/api.crt") | nindent 14 }}
@@ -106,6 +114,12 @@ spec:
               path: "{{ .Values.global.basePath }}/api/v1/info/"
             initialDelaySeconds: 30
             timeoutSeconds: 60
+          {{- with $pkg.resources }}
+          # support.packages.resources (#658, review L6): a package is built in memory and
+          # in TMPDIR, which is on the package volume, not the node's disk.
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           envFrom:
             # IA_LOG_LEVEL, IA_LOG_FORMAT, IA_LOG_KEEP_DAYS, IA_LOG_STORE_FROM
             - configMapRef:
@@ -174,6 +188,24 @@ spec:
               # renders "false".
               {{- $send := (.Values.support | default dict).send }}
               value: {{ ternary "true" "false" (or (kindIs "invalid" $send) (eq ($send | toString) "true")) | quote }}
+            {{- if $pkg.enabled }}
+            # Support packages (support.packages, #658): where they are kept, how long,
+            # and the only hosts a part may be uploaded to (empty: Send is refused).
+            - name: IA_SUPPORT_PACKAGE_DIR
+              value: "/var/lib/issassist/support/packages"
+            - name: IA_SUPPORT_PACKAGE_STORAGE_HOSTS
+              value: {{ $pkg.hosts | quote }}
+            {{- range $k, $env := dict "keepDays" "IA_SUPPORT_PACKAGE_KEEP_DAYS" "maxCount" "IA_SUPPORT_PACKAGE_MAX_COUNT" "maxGb" "IA_SUPPORT_PACKAGE_MAX_GB" }}
+            {{- with (index $pkg $k) }}
+            - name: {{ $env }}
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            # Temporary files (a sub-zip being built) on the package volume, not the
+            # node's disk (review L6).
+            - name: TMPDIR
+              value: "/var/lib/issassist/support/tmp"
+            {{- end }}
             # The pull Secret IssTech manages (imageCredentials.managedByIssTech, #643
             # step 2): whether the API asks the Dashboard for the key, the Secret it
             # writes the key to, and the namespaces that Secret is in. The API may get,
@@ -396,6 +428,10 @@ spec:
               mountPath: "/etc/issassist/self-check-ca"
               readOnly: true
             {{- end }}
+            {{- if $pkg.enabled }}
+            - name: support-packages
+              mountPath: "/var/lib/issassist/support"
+            {{- end }}
       volumes:
         - name: api-config
           configMap:
@@ -469,5 +505,10 @@ spec:
             items:
               - key: {{ $selfCheckCaKey | quote }}
                 path: ca.crt
+        {{- end }}
+        {{- if $pkg.enabled }}
+        - name: support-packages
+          persistentVolumeClaim:
+            claimName: {{ $pkg.claim | quote }}
         {{- end }}
 {{ end }}

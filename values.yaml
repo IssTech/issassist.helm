@@ -275,6 +275,50 @@ support:
   # Download .zip works either way. Sending also needs api.issTechConnect.
   send: true
 
+  # Support packages (isstech-issues#658): Logs → support package. A package of up to
+  # 10 GB is collected in the background, kept on a volume, reviewed by a person with
+  # `logs:send`, and sent to an IssTech support ticket in 256 MB parts.
+  # Off: packages cannot be collected (the page says why); Download .zip and the
+  # Logs dialog's Send work as before.
+  packages:
+    enabled: false
+    # The volume the packages are kept on, mounted on the API at
+    # /var/lib/issassist/support (IA_SUPPORT_PACKAGE_DIR = …/packages). It must be
+    # ReadWriteMany when the API runs more than one pod: a package collected on one pod
+    # is downloaded or sent from another. It must be writable by uid/gid 1000 (the API's
+    # user); the pod's fsGroup is 1000 while this is on.
+    # Either name a PVC you created yourself …
+    existingClaim: ""
+    # … or leave existingClaim empty and the chart creates `api-support-packages`:
+    # ReadWriteMany, this size, on this StorageClass (~ = the cluster's default).
+    storageClass: ~
+    # Room for 20 GB of kept packages (maxGb) plus one being written, plus temporary
+    # files (TMPDIR below). 10Gi suits small sites; raise it with maxGb.
+    size: 10Gi
+    # Retention (oldest first; a package being collected or sent is never removed).
+    # Empty = the API's defaults: 14 days, 3 packages, 20 GB.
+    keepDays: ""
+    maxCount: ""
+    maxGb: ""
+    # The storage IssTech uploads support packages to (IA_SUPPORT_PACKAGE_STORAGE_HOSTS),
+    # comma-separated host names. A part is only ever uploaded over HTTPS to exactly one
+    # of these hosts, never to an IP address or a private, loopback or link-local
+    # address. Empty: Send is refused (Download still works). Host names only: no "*",
+    # no scheme, port, path or IP address — anything else stops the render.
+    # The installation must reach these hosts on port 443.
+    storageHosts: "s3.sto1.safedc.net"
+    # The API container's limits while packages are on (review L6). Its temporary files
+    # go to the volume (TMPDIR = /var/lib/issassist/support/tmp), so the node's disk is
+    # not filled by a package being built; ephemeral-storage then only covers logs and
+    # the image's own writes. Set either to "" to leave it unlimited.
+    resources:
+      limits:
+        memory: 4Gi
+        ephemeral-storage: 2Gi
+      requests:
+        memory: 1Gi
+        ephemeral-storage: 512Mi
+
 api:
   enabled: true
   image: 'ghcr.io/isstech/issassist-api:1.5.0'

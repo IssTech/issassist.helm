@@ -365,9 +365,10 @@ key (aiAnalysis.providers.local.clientTls, its own fsGroup) or the restore-test 
 {{- define "issassist.apiFsGroup" -}}
 {{- $llmTls := include "issassist.llmClientTls" . | fromJson -}}
 {{- $rtAuto := include "issassist.restoreTestAutoRegister" . | fromJson -}}
+{{- $pkg := include "issassist.supportPackages" . | fromJson -}}
 {{- if $llmTls.secretName -}}
 {{- $llmTls.fsGroup -}}
-{{- else if $rtAuto.secretName -}}
+{{- else if or $rtAuto.secretName $pkg.enabled -}}
 1000
 {{- end -}}
 {{- end }}
@@ -519,4 +520,66 @@ while kill -0 "$server" 2>/dev/null; do
 done
 kill "$watcher" 2>/dev/null
 exit "$rc"
+{{- end }}
+
+{{/*
+Support packages (support.packages, isstech-issues#658) as JSON: {"enabled": bool,
+"claim": the PVC's name, "create": whether the chart creates it, "hosts": the storage
+hosts as one comma-separated string, "keepDays"/"maxCount"/"maxGb": strings ("" = the
+API's default), "resources": the API container's resources or {}}.
+Missing (an upgrade with --reuse-values from a chart without the key) is off. Anything
+but true or false for `enabled` stops the render, like a storage host that is not a
+plain host name: a typo must never widen where a support package may be uploaded.
+*/}}
+{{- define "issassist.supportPackages" -}}
+{{- $p := ((.Values.support | default dict).packages | default dict) -}}
+{{- $on := $p.enabled -}}
+{{- if and (not (kindIs "invalid" $on)) (not (kindIs "bool" $on)) -}}
+{{- fail "support.packages.enabled must be true or false." -}}
+{{- end -}}
+{{- $out := dict "enabled" false -}}
+{{- if $on -}}
+{{- $claim := ($p.existingClaim | default "" | toString | trim) -}}
+{{- if and $claim (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,251}[a-z0-9])?$" $claim)) -}}
+{{- fail "support.packages.existingClaim must be the name of a PersistentVolumeClaim (lower-case letters, digits and '-')." -}}
+{{- end -}}
+{{- if and (not $claim) (not ($p.size | default "" | toString | trim)) -}}
+{{- fail "support.packages.size is needed when support.packages.existingClaim is empty." -}}
+{{- end -}}
+{{- $hosts := list -}}
+{{- range $raw := splitList "," ($p.storageHosts | default "" | toString) -}}
+{{- $h := $raw | trim | lower | trimSuffix "." -}}
+{{- if $h -}}
+{{- if not (regexMatch "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\\.)+[a-z]([-a-z0-9]{0,61}[a-z0-9])?$" $h) -}}
+{{- fail "support.packages.storageHosts takes host names only, comma-separated: no '*', scheme, port, path or IP address." -}}
+{{- end -}}
+{{- $hosts = append $hosts $h -}}
+{{- end -}}
+{{- end -}}
+{{- range $k := list "keepDays" "maxCount" "maxGb" -}}
+{{- $v := (index $p $k) | default "" | toString | trim -}}
+{{- if and $v (not (regexMatch "^[1-9][0-9]{0,5}$" $v)) -}}
+{{- fail (printf "support.packages.%s must be a whole number above 0, or empty for the default." $k) -}}
+{{- end -}}
+{{- $_ := set $out $k $v -}}
+{{- end -}}
+{{- $res := dict -}}
+{{- range $kind, $set := ($p.resources | default dict) -}}
+{{- $clean := dict -}}
+{{- range $name, $q := ($set | default dict) -}}
+{{- if ($q | default "" | toString | trim) -}}
+{{- $_ := set $clean $name ($q | toString | trim) -}}
+{{- end -}}
+{{- end -}}
+{{- if $clean -}}
+{{- $_ := set $res $kind $clean -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $out "enabled" true -}}
+{{- $_ := set $out "claim" ($claim | default "api-support-packages") -}}
+{{- $_ := set $out "create" (not $claim) -}}
+{{- $_ := set $out "hosts" (join "," $hosts) -}}
+{{- $_ := set $out "resources" $res -}}
+{{- end -}}
+{{- $out | toJson -}}
 {{- end }}

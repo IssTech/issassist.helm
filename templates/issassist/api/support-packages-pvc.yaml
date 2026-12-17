@@ -1,0 +1,18 @@
+{{- $pkg := include "issassist.supportPackages" . | fromJson }}
+{{- if and .Values.api.enabled $pkg.enabled $pkg.create }}
+# The support package volume (support.packages, isstech-issues#658). ReadWriteMany: a
+# package collected on one API pod is downloaded or sent from another.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $pkg.claim }}
+spec:
+  accessModes:
+    - ReadWriteMany
+  {{- with .Values.support.packages.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.support.packages.size | quote }}
+{{- end }}

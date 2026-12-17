@@ -45,3 +45,8 @@ aiAnalysis:
       image: ghcr.io/isstech/issassist-bob-runner@sha256:0000000000000000000000000000000000000000000000000000000000000007
       keyproxyImage: ghcr.io/isstech/issassist-bob-keyproxy@sha256:0000000000000000000000000000000000000000000000000000000000000008
       existingSecret: issassist-ai-bob-key
+support:
+  packages:
+    enabled: true
+    storageClass: ci-rwx
+    keepDays: "7"
