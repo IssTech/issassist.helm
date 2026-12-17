@@ -357,6 +357,36 @@ name different Secrets. Read through `default dict` for --reuse-values from olde
 {{- end }}
 
 {{/*
+The API container's securityContext as YAML (api.securityContext, isstech-issues#682).
+values.yaml carries the hardened set and decides it; this template applies the map as
+it stands, so an operator can loosen one key (`readOnlyRootFilesystem: false`) or remove
+one (`runAsUser: null`) without forking. Missing altogether -- an upgrade with
+--reuse-values from a chart without the key -- is the same hardened set, never "none".
+runAsUser/runAsGroup are numeric because the image's USER is the name `issassist`:
+the kubelet cannot verify runAsNonRoot against a name and refuses to start the pod.
+A boolean key given as anything but true or false stops the render: a quoted "false"
+must not silently harden or loosen anything.
+*/}}
+{{- define "issassist.apiSecurityContext" -}}
+{{- $sc := (.Values.api | default dict).securityContext -}}
+{{- if kindIs "invalid" $sc -}}
+{{- $sc = dict "runAsNonRoot" true "runAsUser" 1000 "runAsGroup" 1000
+      "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true
+      "capabilities" (dict "drop" (list "ALL"))
+      "seccompProfile" (dict "type" "RuntimeDefault") -}}
+{{- end -}}
+{{- if not (kindIs "map" $sc) -}}
+{{- fail "api.securityContext must be a map (a container securityContext), e.g. readOnlyRootFilesystem: false" -}}
+{{- end -}}
+{{- range $k := list "runAsNonRoot" "allowPrivilegeEscalation" "readOnlyRootFilesystem" "privileged" -}}
+{{- if and (hasKey $sc $k) (not (kindIs "invalid" (get $sc $k))) (not (kindIs "bool" (get $sc $k))) -}}
+{{- fail (printf "api.securityContext.%s must be true or false" $k) -}}
+{{- end -}}
+{{- end -}}
+{{- toYaml $sc -}}
+{{- end }}
+
+{{/*
 The API pod's fsGroup, or "" for none (as before 2026/11/27). Set while a key is mounted
 0440 into the pod, so the API's group can read it and no other uid can: the LLM client
 key (aiAnalysis.providers.local.clientTls, its own fsGroup) or the restore-test token

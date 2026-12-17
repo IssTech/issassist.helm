@@ -78,6 +78,12 @@ spec:
         - name: api
           image: {{ .Values.api.image }}
           imagePullPolicy: Always
+          # api.securityContext (isstech-issues#682). With the root filesystem read-only,
+          # the API writes only to the volumes below: /app/data (the start script's
+          # certificate copies), /tmp (TMPDIR) and, with support.packages, the package
+          # volume.
+          securityContext:
+            {{- include "issassist.apiSecurityContext" . | nindent 12 }}
           ports:
             - containerPort: 8000
           command:
@@ -407,6 +413,17 @@ spec:
             - name: IA_CORS_ALLOWED_ORIGINS
               value: '"{{- template "webGUIOrigin" . }}"'
           volumeMounts:
+            # The image's data directory, writable with a read-only root filesystem
+            # (#682): the start script copies the certificates into /app/data/cert. The
+            # image declares it a VOLUME, which a container runtime may or may not turn
+            # into a writable directory; this makes it one everywhere. Before
+            # config.toml, which is mounted inside it.
+            - name: api-data
+              mountPath: "/app/data"
+            # TMPDIR (#682): the Kasten client's CA file and spooled bundle parts that
+            # outgrow memory. With support.packages TMPDIR is on the package volume.
+            - name: api-tmp
+              mountPath: "/tmp"
             - name: api-config
               mountPath: "/app/data/config.toml"
               subPath: "config.toml"
@@ -438,6 +455,17 @@ spec:
               mountPath: "/var/lib/issassist/support"
             {{- end }}
       volumes:
+        # In memory, so the copy of the API's private key never lands on the node's
+        # disk (it was in the container's writable layer before #682). Only the three
+        # certificate files are written here: a few KB.
+        - name: api-data
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+        # On the node's disk like the writable layer it replaces, and unbounded like it:
+        # a size limit here would evict the pod in the middle of a download.
+        - name: api-tmp
+          emptyDir: {}
         - name: api-config
           configMap:
             name: api-config

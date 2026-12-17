@@ -1,18 +1,42 @@
+{{- /*
+The tsm-agent's rights in sp-restore-tests for the IBM SP restore tests on Kubernetes,
+bound there only (rolebindings.yaml). Exactly the calls the agent makes, in
+issassist-tsm-agent src/tsm_agent/restore_testing/env/linux_k8s.py; was "*" on every
+resource below plus PVCs and PVs until isstech-issues#682:
+* deployments: create (start_sync), get (clean_up_remnants waits for the 404), delete
+  (clean_up_remnants).
+* pods: list and watch (get_pod_name's watch, clean_up_remnants' list). No get, no
+  create: the Deployment's controller creates the pod.
+* pods/log: get (start_sync follows the log until the client is ready).
+* pods/exec: get and create. Every exec is a websocket GET; Kubernetes 1.31 and later
+  authorise that as create (AuthorizePodWebsocketUpgradeCreatePermission), earlier
+  releases as get.
+* configmaps: create and delete (the CA certificate per test).
+* Secrets are a Role of their own (tsm-agent/restore-tests.yaml, #644).
+* No PVCs: the test pod's volume is ephemeral, its claim created by Kubernetes' own
+  controller. No PVs: cluster-scoped, which a RoleBinding cannot grant anyway.
+A new call in the agent needs its verb here; check_api_security_context_render.sh holds
+this list.
+*/}}
 {{- if .Values.clusterScoped.create }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: sp-restore-tester
 rules:
-- apiGroups: ["", "apps"]
-  resources:
-    - "deployments"
-    - "pods"
-    - "pods/log"
-    - "pods/exec"
-    - "persistentvolumeclaims"
-    - "persistentvolumes"
-    - "configmaps"
-  verbs:
-    - "*"
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["create", "get", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create", "get"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create", "delete"]
 {{- end }}

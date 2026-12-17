@@ -340,6 +340,25 @@ api:
   # Setting it also trusts X-Forwarded-Proto, so re-test SSO/SAML sign-in afterwards.
   forwardedAllowIps: ""
 
+  # The API container's securityContext (isstech-issues#682). Applied as written: loosen
+  # one key in your own values (`readOnlyRootFilesystem: false`) or remove one with
+  # `null`, and the rest stay. With the root filesystem read-only the API writes only to
+  # /app/data and /tmp (both emptyDir volumes the chart mounts) and, with
+  # support.packages, its package volume. Set readOnlyRootFilesystem to false only if
+  # something at your site writes elsewhere in the container (an extra file mounted or
+  # copied in by your own tooling). runAsUser/runAsGroup 1000 is the image's `issassist`
+  # user: runAsNonRoot needs a number, the image names its user.
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+    seccompProfile:
+      type: RuntimeDefault
+
   # Saving the public API URL (Settings > Configuration > General) makes the API call
   # itself at that URL, with certificate verification always on, to prove the URL points
   # to this installation (IA-0007 #372). When the URL's certificate is not signed by a
