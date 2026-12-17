@@ -543,6 +543,15 @@ plain host name: a typo must never widen where a support package may be uploaded
 {{- if and $claim (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,251}[a-z0-9])?$" $claim)) -}}
 {{- fail "support.packages.existingClaim must be the name of a PersistentVolumeClaim (lower-case letters, digits and '-')." -}}
 {{- end -}}
+{{- /* Every PVC this chart renders. Naming one of them would mount another
+       component's data on the API (a database), or, for api-support-packages, make the
+       chart stop rendering its own PVC and Helm delete it with the packages on it.
+       Add a name here when a PVC is added; check_support_packages_render.sh fails
+       when a rendered PVC is missing from this list. */ -}}
+{{- $chartClaims := list "api-postgres" "api-valkey" "api-support-packages" "tsm-agent-postgres" "tsm-agent-valkey" "superset-postgres" "superset-valkey" "webgui-static-files" "pgadmin" -}}
+{{- if has $claim $chartClaims -}}
+{{- fail (printf "support.packages.existingClaim must be a PVC you created for support packages, not one this chart manages (%s)." $claim) -}}
+{{- end -}}
 {{- if and (not $claim) (not ($p.size | default "" | toString | trim)) -}}
 {{- fail "support.packages.size is needed when support.packages.existingClaim is empty." -}}
 {{- end -}}

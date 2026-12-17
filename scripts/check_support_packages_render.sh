@@ -80,6 +80,19 @@ refused "maxGb unset counts as 20: 10Gi stops the render" -- "${on[@]}" --set su
 refused "maxGb unset counts as 20: 29Gi stops the render" -- "${on[@]}" --set support.packages.size=29Gi
 expect "maxGb unset: 30Gi (20 + 10) renders"  'storage: "30Gi"' -- "${on[@]}" --set support.packages.size=30Gi
 refused "another unit without maxGb stops the render" -- "${on[@]}" --set support.packages.size=100G
+expect "on: fsGroupChangePolicy OnRootMismatch" 'fsGroupChangePolicy: OnRootMismatch' -- "${on[@]}"
+expect_not "off: no fsGroupChangePolicy"      'fsGroupChangePolicy' --
+expect "with clientTls too: OnRootMismatch"   'fsGroupChangePolicy: OnRootMismatch' -- "${on[@]}" "${llm[@]}"
+refused "existingClaim api-postgres stops the render" -- "${on[@]}" --set support.packages.existingClaim=api-postgres
+# Drift guard: every PVC the chart renders, with every optional component on, must be
+# refused as existingClaim -- a PVC added without updating the helper's list fails here.
+pvcs=$(render -f ci/all-optional-values.yaml "${on[@]}" \
+  --set-string "aiAnalysis.providers.local.ownInfrastructureUntil=$(date -u -d '+30 days' +%Y/%m/%d)" \
+  | awk '/^kind: PersistentVolumeClaim/{f=1} f&&/^  name:/{print $2; f=0}' | sort -u)
+[ "$(wc -w <<<"$pvcs")" -ge 9 ] && echo "ok   the chart renders $(wc -w <<<"$pvcs") PVCs" || { echo "FAIL PVC list ($pvcs)"; fail=1; }
+for c in $pvcs; do
+  refused "existingClaim $c (rendered by the chart) stops the render" -- "${on[@]}" --set "support.packages.existingClaim=$c"
+done
 refused "a bad claim name stops the render"    -- "${on[@]}" --set-string support.packages.existingClaim=My_Claim
 
 exit $fail

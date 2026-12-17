@@ -65,6 +65,11 @@ spec:
       {{- end }}
       securityContext:
         fsGroup: {{ $fsGroup }}
+        {{- if $pkg.enabled }}
+        # Re-own the support package volume only when its root is not already this
+        # group: without this, every API start walks every file of up to 20+ GB.
+        fsGroupChangePolicy: OnRootMismatch
+        {{- end }}
       {{- end }}
       imagePullSecrets:
         {{- include "issassist.imagePullSecrets" . | nindent 8 }}

@@ -29,9 +29,15 @@ date: 2026/12/17
     what it was. Download .zip and the Logs dialog's Send work as before.
   - **Switching it on needs a StorageClass that offers ReadWriteMany** when the API
     runs more than one pod. Otherwise, create a PVC yourself and name it in
-    `existingClaim`. The volume must be writable by uid/gid 1000. While packages are
+    `existingClaim`. **Choose a StorageClass that encrypts, in transit and at rest.**
+    Support packages are customer diagnostics, and RWX storage such as NFS or CephFS
+    usually carries data across the node network in clear. `existingClaim` must be a
+    PVC of its own: naming one the chart manages, such as `api-postgres` or
+    `api-support-packages`, stops the install or upgrade. The volume must be writable
+    by uid/gid 1000. While packages are
     on, the API pod gets `fsGroup: 1000`, unless the local LLM's client certificate
-    sets its own fsGroup.
+    sets its own fsGroup. `fsGroupChangePolicy: OnRootMismatch` keeps the API's start
+    from re-owning every file on the volume each time.
   - **The volume must be at least `maxGb` + 12 GB.** It holds `maxGb` of kept packages
     plus one package of up to ~10 GB being written, and its temporary files
     (`…/support/tmp`, not the node's disk). The defaults fit together: `32Gi` with the
