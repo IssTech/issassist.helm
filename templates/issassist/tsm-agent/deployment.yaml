@@ -141,6 +141,12 @@ spec:
             - name: IA_K8S_RESTORE_TEST_MANAGED_PULL_SECRET
               value: {{ include "issassist.managedPullSecret" . | quote }}
             {{- end }}
+            {{- if hasKey (.Values.tsmAgent.restoreTests | default dict) "capabilities" }}
+            # Capabilities the restore-test pod gets back after dropping ALL (#685).
+            # Without the key the agent's own default applies (the same list).
+            - name: IA_K8S_RESTORE_TEST_CAPABILITIES
+              value: {{ include "issassist.restoreTestCapabilities" . | quote }}
+            {{- end }}
             {{- if .Values.tsmAgent.restoreTests.storageClass }}
             - name: IA_K8S_RESTORE_TEST_STORAGE_CLASS_NAME
               value: {{ .Values.tsmAgent.restoreTests.storageClass }}

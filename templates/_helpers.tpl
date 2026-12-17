@@ -190,6 +190,28 @@ The restore-test client image (isstech-issues#643), refused unless pinned by dig
 {{- $image -}}
 {{- end }}
 
+{{/*
+The capabilities the restore-test pod gets back after dropping ALL (isstech-issues#685),
+joined with ":" for IA_K8S_RESTORE_TEST_CAPABILITIES; "" for none. Only the runtime's
+default capabilities (the Pod Security "baseline" list) are accepted, as in the agent:
+the key can tighten the pod, never widen it. Callers render the env var only when
+`hasKey`: a release from before the key (`--reuse-values`) leaves the agent's default.
+*/}}
+{{- define "issassist.restoreTestCapabilities" -}}
+{{- $rt := ((.Values.tsmAgent | default dict).restoreTests | default dict) -}}
+{{- $caps := $rt.capabilities -}}
+{{- if not (kindIs "slice" $caps) -}}
+{{- fail "tsmAgent.restoreTests.capabilities must be a list, such as [CHOWN, DAC_OVERRIDE]" -}}
+{{- end -}}
+{{- $allowed := list "AUDIT_WRITE" "CHOWN" "DAC_OVERRIDE" "FOWNER" "FSETID" "KILL" "MKNOD" "NET_BIND_SERVICE" "SETFCAP" "SETGID" "SETPCAP" "SETUID" "SYS_CHROOT" -}}
+{{- range $caps -}}
+{{- if not (has (toString .) $allowed) -}}
+{{- fail (printf "tsmAgent.restoreTests.capabilities may only name: %s" (join " " $allowed)) -}}
+{{- end -}}
+{{- end -}}
+{{- join ":" (uniq $caps) -}}
+{{- end }}
+
 {{- define "imagePullSecret" }}
 {{- with .Values.imageCredentials }}
 {{- printf "{\"auths\":{\"%s\":{\"username\":\"%s\",\"password\":\"%s\",\"auth\":\"%s\"}}}" .registry .username .password (printf "%s:%s" .username .password | b64enc) | b64enc }}
