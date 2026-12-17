@@ -292,11 +292,14 @@ support:
     # … or leave existingClaim empty and the chart creates `api-support-packages`:
     # ReadWriteMany, this size, on this StorageClass (~ = the cluster's default).
     storageClass: ~
-    # Room for 20 GB of kept packages (maxGb) plus one being written, plus temporary
-    # files (TMPDIR below). 10Gi suits small sites; raise it with maxGb.
-    size: 10Gi
+    # The volume must be at least maxGb + 12 GB: maxGb of kept packages, plus one
+    # package of up to ~10 GB being written and its temporary files (TMPDIR below).
+    # 32Gi fits the API's default maxGb of 20. With maxGb set, the render refuses a
+    # size below maxGb + 10 Gi, and size must then be whole Gi (e.g. 40Gi).
+    size: 32Gi
     # Retention (oldest first; a package being collected or sent is never removed).
-    # Empty = the API's defaults: 14 days, 3 packages, 20 GB.
+    # Empty = the API's defaults: 14 days, 3 packages, 20 GB. Raising maxGb means
+    # raising size too (at least maxGb + 12 GB).
     keepDays: ""
     maxCount: ""
     maxGb: ""

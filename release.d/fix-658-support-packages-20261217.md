@@ -12,7 +12,7 @@ date: 2026/12/17
   uploaded to. The third is memory and disk limits for the API while packages are on.
 - **Where it is:** `values.yaml` → `support.packages`. The keys are:
   - `enabled` (**default `false`**).
-  - The volume: `existingClaim`, or `storageClass` + `size` (default `10Gi`). The
+  - The volume: `existingClaim`, or `storageClass` + `size` (default `32Gi`). The
     chart creates the PVC `api-support-packages`, ReadWriteMany, mounted on the API
     at `/var/lib/issassist/support`.
   - Retention: `keepDays`, `maxCount`, `maxGb`. Empty means the API's defaults:
@@ -32,10 +32,12 @@ date: 2026/12/17
     `existingClaim`. The volume must be writable by uid/gid 1000. While packages are
     on, the API pod gets `fsGroup: 1000`, unless the local LLM's client certificate
     sets its own fsGroup.
-  - **Size the volume for `maxGb` plus one package being written.** The API's default
-    `maxGb` is 20 GB, so with the default `10Gi` set `maxGb` to about `5`, or raise
-    `size` to about `35Gi`. Temporary files are written to the same volume
-    (`…/support/tmp`), not to the node's disk.
+  - **The volume must be at least `maxGb` + 12 GB.** It holds `maxGb` of kept packages
+    plus one package of up to ~10 GB being written, and its temporary files
+    (`…/support/tmp`, not the node's disk). The defaults fit together: `32Gi` with the
+    API's default `maxGb` of 20. **If you raise `maxGb`, raise `size` too.** The
+    install or upgrade stops when `size` is below `maxGb` + 10 Gi. While `maxGb` is
+    set, `size` must be in whole Gi, e.g. `40Gi`.
   - **Sending is refused unless the installation can reach the storage hosts on port
     443.** A part is only ever uploaded over HTTPS, to exactly one of these hosts.
     It is never uploaded to an IP address, or to a private, loopback or link-local
@@ -45,6 +47,7 @@ date: 2026/12/17
       name such as `localhost`;
     - `enabled` set to anything but true or false;
     - a retention value that is not a whole number;
+    - a `size` below `maxGb` + 10 Gi, or not in whole Gi, while `maxGb` is set;
     - an `existingClaim` that is not a valid name.
 
     The upgrade does not go ahead.

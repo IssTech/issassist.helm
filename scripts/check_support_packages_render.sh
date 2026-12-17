@@ -36,7 +36,7 @@ expect "on: TMPDIR on the volume"    'value: "/var/lib/issassist/support/tmp"' -
 expect "on: both directories made at start" 'mkdir -p /var/lib/issassist/support/packages /var/lib/issassist/support/tmp' -- "${on[@]}"
 expect "on: the volume is mounted"   'mountPath: "/var/lib/issassist/support"' -- "${on[@]}"
 expect "on: an RWX PVC is created"   'ReadWriteMany' -- "${on[@]}"
-expect "on: 10Gi by default"         'storage: "10Gi"' -- "${on[@]}"
+expect "on: 32Gi by default"         'storage: "32Gi"' -- "${on[@]}"
 expect "on: fsGroup 1000"            'fsGroup: 1000' -- "${on[@]}"
 expect "on: a memory limit"          'memory: 4Gi' -- "${on[@]}"
 expect "on: an ephemeral-storage limit" 'ephemeral-storage: 2Gi' -- "${on[@]}"
@@ -49,7 +49,7 @@ expect "an existing claim is mounted" 'claimName: "my-packages"' -- "${on[@]}" -
 expect_not "an existing claim: no PVC created" 'name: api-support-packages' -- "${on[@]}" \
   --set support.packages.existingClaim=my-packages
 expect "an existing claim still renders"     '^kind: Deployment' -- "${on[@]}" --set support.packages.existingClaim=my-packages
-expect "retention is passed on"      'IA_SUPPORT_PACKAGE_MAX_GB' -- "${on[@]}" --set-string support.packages.maxGb=50
+expect "retention is passed on"      'IA_SUPPORT_PACKAGE_MAX_GB' -- "${on[@]}" --set-string support.packages.maxGb=22
 expect "hosts are trimmed and lower-cased" 'value: "s3.sto1.safedc.net,s3.sto2.safedc.net"' -- "${on[@]}" \
   --set-string 'support.packages.storageHosts=S3.STO1.safedc.net\, s3.sto2.safedc.net.'
 expect "no hosts: the env is empty (Send refused)" 'IA_SUPPORT_PACKAGE_STORAGE_HOSTS' -- "${on[@]}" --set-string support.packages.storageHosts=
@@ -68,6 +68,15 @@ refused "a path stops the render"              -- "${on[@]}" --set-string 'suppo
 refused "a single label stops the render"      -- "${on[@]}" --set-string 'support.packages.storageHosts=localhost'
 refused "enabled: \"yes\" stops the render"    -- --set-string support.packages.enabled=yes
 refused "a bad retention number stops the render" -- "${on[@]}" --set-string support.packages.keepDays=two
+# The volume must hold maxGb plus one package being written.
+expect "size = maxGb + 10 renders"            'storage: "40Gi"' -- "${on[@]}" --set-string support.packages.maxGb=30 --set support.packages.size=40Gi
+expect "maxGb 20 fits the default size"       'IA_SUPPORT_PACKAGE_MAX_GB' -- "${on[@]}" --set-string support.packages.maxGb=20
+refused "size below maxGb + 10 stops the render" -- "${on[@]}" --set-string support.packages.maxGb=30 --set support.packages.size=39Gi
+refused "another unit with maxGb stops the render" -- "${on[@]}" --set-string support.packages.maxGb=20 --set support.packages.size=40G
+refused "Ti with maxGb stops the render"     -- "${on[@]}" --set-string support.packages.maxGb=20 --set support.packages.size=1Ti
+expect "an existing claim skips the size check" 'claimName: "my-packages"' -- "${on[@]}" \
+  --set support.packages.existingClaim=my-packages --set-string support.packages.maxGb=500
+expect "without maxGb any unit renders"      'storage: "100G"' -- "${on[@]}" --set support.packages.size=100G
 refused "a bad claim name stops the render"    -- "${on[@]}" --set-string support.packages.existingClaim=My_Claim
 
 exit $fail
