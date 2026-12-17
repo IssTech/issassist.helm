@@ -5,6 +5,8 @@ superset:
   enabled: true
 pgAdmin:
   enabled: true
+  ingress:
+    enabled: true
 kastenConnector:
   enabled: true
   inventory: true
