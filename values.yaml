@@ -595,6 +595,18 @@ tsmAgent:
     # without this setting). [] gives back none. Removed (null): the agent's default,
     # which is the list below.
     capabilities: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, MKNOD, SETFCAP]
+    # Pod Security Admission on the namespace sp-restore-tests (isstech-issues#683).
+    # Kubernetes refuses any pod there that breaks this level, whatever creates it.
+    #   baseline   (default) no privileged pods, host namespaces, host paths or
+    #              capabilities beyond the 13 above. The restore test pod passes it.
+    #   privileged no check at all. Only to rule Pod Security out while
+    #              troubleshooting; set it back afterwards.
+    # Missing or empty means baseline. Any other value stops the render ("restricted"
+    # too: the restore test pod runs as root and would be refused). Pods outside
+    # "restricted" are reported as warnings and in the audit log either way.
+    # Running pods are not evicted when this changes; new pods are checked.
+    podSecurity:
+      enforce: baseline
     # Storage class for restore test volumes.
     # Recommendation: prioritize capacity over random I/O performance.
     storageClass: ~
