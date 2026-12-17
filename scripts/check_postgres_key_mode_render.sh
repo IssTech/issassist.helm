@@ -11,6 +11,8 @@
 #   * No recursive chmod. The directory and tls.crt keep 0755.
 #   * The copies are regular files, not the Secret volume's ..data symlinks, and the
 #     lines leave exactly what postgresql.conf reads: tls.crt and tls.key.
+#   * Both Deployments are Recreate, one replica, and no PodDisruptionBudget selects
+#     them: a rollout stops the old database before the new one opens its RWO claim.
 # scripts/check_postgres_key_mode_live.sh starts the pinned Postgres image with these
 # lines and checks that it serves SSL (needs docker; manual).
 set -u
@@ -76,6 +78,39 @@ for t in templates/dependencies/api-postgres/deployment.yaml \
   expect "$name: the start script still ends in docker-entrypoint.sh with postgresql.conf" \
     bash -c 'grep -qF "/usr/local/bin/docker-entrypoint.sh \\" <<<"$1" && grep -qF -- "-c config_file=/etc/postgresql/postgresql.conf" <<<"$1"' _ "$s"
 done
+# -- Recreate (#682 review): each database is one pod on a ReadWriteOnce claim. The
+# default RollingUpdate starts the new pod before the old one stops: on another node it
+# stays Pending on a Multi-Attach error and `helm upgrade --wait` times out; on the same
+# node two postmasters open one data directory. Recreate stops the old pod first.
+strategy() {  # the Deployment's spec.strategy as compact JSON: <template> -- helm args
+  local t=$1; shift; [ "${1:-}" = "--" ] && shift
+  render --show-only "$t" "$@" | python3 -I -c '
+import json, sys, yaml
+d = yaml.safe_load(sys.stdin)
+print(json.dumps(d["spec"].get("strategy"), sort_keys=True))'
+}
+until="aiAnalysis.providers.local.ownInfrastructureUntil=$(date -u -d '+30 days' +%Y/%m/%d)"
+for t in templates/dependencies/api-postgres/deployment.yaml \
+         templates/dependencies/tsm-agent-postgres/deployment.yaml; do
+  name=$(basename "$(dirname "$t")")
+  for set in "default:" "all-optional:-f ci/all-optional-values.yaml --set-string $until" \
+             "staging-like:-f ci/staging-like-values.yaml --set-string $until"; do
+    read -ra args <<<"${set#*:}"
+    st=$(strategy "$t" -- "${args[@]}")
+    expect "$name (${set%%:*}): strategy is exactly Recreate ($st)" \
+      test "$st" = '{"type": "Recreate"}'
+  done
+  expect "$name: one replica (Recreate assumes a single pod on the RWO claim)" \
+    bash -c "helm template t . --namespace issassist --show-only $t | grep -qx '  replicas: 1'"
+done
+expect "no PodDisruptionBudget selects a chart Postgres pod (all-optional set)" \
+  bash -c "! helm template t . --namespace issassist -f ci/all-optional-values.yaml --set-string '$until' \
+    | python3 -I -c '
+import sys, yaml
+for d in yaml.safe_load_all(sys.stdin):
+    if d and d.get(\"kind\") == \"PodDisruptionBudget\" and \"postgres\" in str(d[\"spec\"].get(\"selector\")):
+        print(d[\"metadata\"][\"name\"])' | grep -q ."
+
 expect "postgresql.conf reads exactly certs/tls.crt and certs/tls.key from the copy" \
   test "$(render --show-only templates/configmaps.yaml | grep -oE "/etc/postgresql/certs/[a-z.]+" | sort -u | tr '\n' ' ')" \
     = "/etc/postgresql/certs/tls.crt /etc/postgresql/certs/tls.key "

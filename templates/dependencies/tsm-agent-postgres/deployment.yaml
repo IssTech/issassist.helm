@@ -4,6 +4,12 @@ metadata:
   name: tsm-agent-postgres
 spec:
   replicas: 1
+  # Recreate (#682): one Postgres pod on a ReadWriteOnce claim. RollingUpdate starts the
+  # new pod before the old one stops: on another node it stays Pending on Multi-Attach
+  # and the upgrade hangs; on the same node two postmasters open one data directory.
+  # Recreate stops the database for a moment on every rollout, by design.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: postgres
