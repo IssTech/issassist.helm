@@ -280,6 +280,11 @@ support:
   # `logs:send`, and sent to an IssTech support ticket in 256 MB parts.
   # Off: packages cannot be collected (the page says why); Download .zip and the
   # Logs dialog's Send work as before.
+  # The defaults below are repeated in the helper issassist.supportPackages
+  # (templates/_helpers.tpl), which applies them to a key that is missing, as on an
+  # upgrade with --reuse-values. Change both together: check_support_packages_render.sh
+  # fails when they differ. To clear a key, set it to "" rather than null: null
+  # removes the key, and a missing key gets the default.
   packages:
     enabled: false
     # The volume the packages are kept on, mounted on the API at

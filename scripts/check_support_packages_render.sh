@@ -152,4 +152,48 @@ same "existingClaim: accessMode RWO is ignored" "${on[@]}" --set support.package
 expect "existingClaim + RWO + 3 replicas renders" '^kind: Deployment' -- "${on[@]}" "${rwo[@]}" \
   --set support.packages.existingClaim=my-packages --set api.replicas=3
 
+# --reuse-values (#658 follow-up, found on staging): Helm 3 then renders the NEW chart's
+# templates with the OLD chart's values.yaml, so every support.packages key the old
+# chart did not have is missing, not defaulted. Simulated with a copy of this chart
+# whose values.yaml has no support.packages block, plus only what the operator --set.
+# The helper must default each key itself: a missing size refused the upgrade, and a
+# missing storageHosts rendered IA_SUPPORT_PACKAGE_STORAGE_HOSTS empty.
+reuse=$(mktemp -d); trap 'rm -rf "$reuse"' EXIT
+cp -r Chart.yaml Chart.lock templates charts "$reuse"/ 2>/dev/null
+[ -f .helmignore ] && cp .helmignore "$reuse"/
+awk '/^  packages:$/{s=1;next} s && (/^[^ #]/ || /^  [^ ]/ || /^  #/){s=0} !s' values.yaml > "$reuse/values.yaml"
+if grep -q 'storageHosts\|^  packages:' "$reuse/values.yaml" || ! grep -q '^  send: true' "$reuse/values.yaml"; then
+  echo "FAIL the --reuse-values copy still has support.packages (or lost support.send)"; fail=1
+else echo "ok   the --reuse-values copy has no support.packages"; fi
+printf 'support:\n  packages:\n    enabled: true\n' > "$reuse/on.yaml"
+printf 'support:\n  packages:\n    enabled: true\n    accessMode: ReadWriteOnce\n' > "$reuse/rwo.yaml"
+printf 'support:\n  packages:\n    enabled: true\n    storageHosts: ""\n' > "$reuse/nohosts.yaml"
+rrender() { helm template t "$reuse" "$@" 2>&1; }
+rexpect() {  # rexpect <description> <pattern> -- helm args... (on the --reuse-values copy)
+  local what=$1 pattern=$2; shift 3
+  if rrender "$@" | grep -qE -- "$pattern"; then echo "ok   $what"; else echo "FAIL $what"; fail=1; fi
+}
+rexpect "reuse-values, on: renders"                 '^kind: Deployment' -- -f "$reuse/on.yaml"
+rexpect "reuse-values, on: the default storage host" 'value: "s3.sto1.safedc.net"' -- -f "$reuse/on.yaml"
+rexpect "reuse-values, on: 32Gi"                    'storage: "32Gi"' -- -f "$reuse/on.yaml"
+rexpect "reuse-values, on: the memory limit"        'memory: 4Gi' -- -f "$reuse/on.yaml"
+rexpect "reuse-values, on: the ephemeral-storage request" 'ephemeral-storage: 512Mi' -- -f "$reuse/on.yaml"
+rexpect "reuse-values, RWO: renders"                '^kind: Deployment' -- -f "$reuse/rwo.yaml"
+rexpect "reuse-values, RWO: the default storage host" 'value: "s3.sto1.safedc.net"' -- -f "$reuse/rwo.yaml"
+rexpect "reuse-values, RWO: Recreate"               '^    type: Recreate$' -- -f "$reuse/rwo.yaml"
+rexpect "reuse-values, RWO: an RWO PVC of 32Gi"     'storage: "32Gi"' -- -f "$reuse/rwo.yaml"
+rexpect "reuse-values: an explicit empty storageHosts stays empty" 'value: ""$' -- -f "$reuse/nohosts.yaml"
+if rrender -f "$reuse/nohosts.yaml" | grep -q 's3.sto1.safedc.net'; then
+  echo "FAIL reuse-values: an explicit empty storageHosts got the default"; fail=1
+else echo "ok   reuse-values: an explicit empty storageHosts is not defaulted"; fi
+# One source of truth: the helper's defaults are values.yaml's. Packages on with every
+# key missing must render byte for byte what packages on with values.yaml renders,
+# with RWX and with RWO. A default changed in one place only fails here.
+for m in on rwo; do
+  if cmp -s <(render -f "$reuse/$m.yaml") <(rrender -f "$reuse/$m.yaml"); then
+    echo "ok   helper defaults = values.yaml defaults ($m)"
+  else echo "FAIL helper defaults differ from values.yaml ($m):"
+    diff <(render -f "$reuse/$m.yaml") <(rrender -f "$reuse/$m.yaml") | head -10; fail=1; fi
+done
+
 exit $fail
