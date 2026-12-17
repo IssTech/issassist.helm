@@ -564,16 +564,20 @@ plain host name: a typo must never widen where a support package may be uploaded
 {{- $_ := set $out $k $v -}}
 {{- end -}}
 {{- /* The volume must hold maxGb of kept packages plus one being written: a mismatch
-       is how a customer's volume fills up. Only checked when the chart sizes the
-       volume (no existingClaim) and maxGb is set; whole Gi only then, so the
-       comparison cannot be fooled by a unit. */ -}}
-{{- if and (not $claim) $out.maxGb -}}
+       is how a customer's volume fills up. Checked whenever the chart sizes the volume
+       (no existingClaim). An unset maxGb is the API's default, so `size: 10Gi` alone is
+       refused too. size is whole Gi then, so the comparison cannot be fooled by a unit.
+       $apiMaxGb mirrors issassist-api's default for IA_SUPPORT_PACKAGE_MAX_GB
+       (src/issassist/support/package_store.py); change both together. */ -}}
+{{- $apiMaxGb := 20 -}}
+{{- if not $claim -}}
+{{- $maxGb := ternary (atoi $out.maxGb) $apiMaxGb (ne $out.maxGb "") -}}
 {{- $size := ($p.size | default "" | toString | trim) -}}
 {{- if not (regexMatch "^[1-9][0-9]{0,5}Gi$" $size) -}}
-{{- fail (printf "support.packages.size must be whole Gi (e.g. 32Gi) when support.packages.maxGb is set; got %q." $size) -}}
+{{- fail (printf "support.packages.size must be whole Gi (e.g. 32Gi); got %q. Or name your own PVC in support.packages.existingClaim." $size) -}}
 {{- end -}}
-{{- if lt (atoi (trimSuffix "Gi" $size)) (add (atoi $out.maxGb) 10) -}}
-{{- fail (printf "support.packages.size (%s) must be at least maxGb + 10 Gi (%dGi): the volume holds maxGb of packages plus one being written." $size (add (atoi $out.maxGb) 10)) -}}
+{{- if lt (atoi (trimSuffix "Gi" $size)) (add $maxGb 10) -}}
+{{- fail (printf "support.packages.size (%s) must be at least maxGb + 10 Gi (%dGi, maxGb %d%s): the volume holds maxGb of packages plus one being written." $size (add $maxGb 10) $maxGb (ternary "" ", the API's default" (ne $out.maxGb ""))) -}}
 {{- end -}}
 {{- end -}}
 {{- $res := dict -}}

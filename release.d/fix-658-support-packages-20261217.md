@@ -36,8 +36,9 @@ date: 2026/12/17
     plus one package of up to ~10 GB being written, and its temporary files
     (`…/support/tmp`, not the node's disk). The defaults fit together: `32Gi` with the
     API's default `maxGb` of 20. **If you raise `maxGb`, raise `size` too.** The
-    install or upgrade stops when `size` is below `maxGb` + 10 Gi. While `maxGb` is
-    set, `size` must be in whole Gi, e.g. `40Gi`.
+    install or upgrade stops when `size` is below `maxGb` + 10 Gi, and an unset
+    `maxGb` counts as the API's default of 20. `size` must be in whole Gi, e.g. `40Gi`.
+    This check is skipped with `existingClaim`.
   - **Sending is refused unless the installation can reach the storage hosts on port
     443.** A part is only ever uploaded over HTTPS, to exactly one of these hosts.
     It is never uploaded to an IP address, or to a private, loopback or link-local
@@ -47,7 +48,7 @@ date: 2026/12/17
       name such as `localhost`;
     - `enabled` set to anything but true or false;
     - a retention value that is not a whole number;
-    - a `size` below `maxGb` + 10 Gi, or not in whole Gi, while `maxGb` is set;
+    - a `size` below `maxGb` + 10 Gi (an unset `maxGb` counts as 20), or not in whole Gi;
     - an `existingClaim` that is not a valid name.
 
     The upgrade does not go ahead.

@@ -76,7 +76,10 @@ refused "another unit with maxGb stops the render" -- "${on[@]}" --set-string su
 refused "Ti with maxGb stops the render"     -- "${on[@]}" --set-string support.packages.maxGb=20 --set support.packages.size=1Ti
 expect "an existing claim skips the size check" 'claimName: "my-packages"' -- "${on[@]}" \
   --set support.packages.existingClaim=my-packages --set-string support.packages.maxGb=500
-expect "without maxGb any unit renders"      'storage: "100G"' -- "${on[@]}" --set support.packages.size=100G
+refused "maxGb unset counts as 20: 10Gi stops the render" -- "${on[@]}" --set support.packages.size=10Gi
+refused "maxGb unset counts as 20: 29Gi stops the render" -- "${on[@]}" --set support.packages.size=29Gi
+expect "maxGb unset: 30Gi (20 + 10) renders"  'storage: "30Gi"' -- "${on[@]}" --set support.packages.size=30Gi
+refused "another unit without maxGb stops the render" -- "${on[@]}" --set support.packages.size=100G
 refused "a bad claim name stops the render"    -- "${on[@]}" --set-string support.packages.existingClaim=My_Claim
 
 exit $fail
