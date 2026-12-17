@@ -95,4 +95,61 @@ for c in $pvcs; do
 done
 refused "a bad claim name stops the render"    -- "${on[@]}" --set-string support.packages.existingClaim=My_Claim
 
+# accessMode (#658 follow-up): ReadWriteOnce for block-only storage (Cinder), single
+# replica only, and then the API Deployment is Recreate so an upgrade cannot deadlock
+# on the volume. The API Deployment alone, so another component's strategy cannot match.
+api_dep() { render "$@" | awk '/^# Source: /{f=($0 ~ /\/issassist\/api\/deployment\.yaml$/)} f'; }
+pkg_pvc() { render "$@" | awk '/^# Source: /{f=($0 ~ /\/issassist\/api\/support-packages-pvc\.yaml$/)} f'; }
+pvc_expect() {  # pvc_expect <description> <pattern> -- helm args...: the package PVC only
+  local what=$1 pattern=$2; shift 3
+  if pkg_pvc "$@" | grep -qE -- "$pattern"; then echo "ok   $what"; else echo "FAIL $what"; fail=1; fi
+}
+pvc_expect_not() {
+  local what=$1 pattern=$2; shift 3
+  if pkg_pvc "$@" | grep -qE -- "$pattern"; then echo "FAIL $what"; fail=1; else echo "ok   $what"; fi
+}
+dep_expect() {  # dep_expect <description> <pattern> -- helm args...
+  local what=$1 pattern=$2; shift 3
+  if api_dep "$@" | grep -qE -- "$pattern"; then echo "ok   $what"; else echo "FAIL $what"; fail=1; fi
+}
+dep_expect_not() {
+  local what=$1 pattern=$2; shift 3
+  if api_dep "$@" | grep -qE -- "$pattern"; then echo "FAIL $what"; fail=1; else echo "ok   $what"; fi
+}
+same() {  # same <description> <args A> -- <args B>: the two renders are byte-identical
+  local what=$1; shift; local a=() b=(); while [ "$1" != -- ]; do a+=("$1"); shift; done; shift; b=("$@")
+  if cmp -s <(render "${a[@]}") <(render "${b[@]}"); then echo "ok   $what"; else echo "FAIL $what"; fail=1; fi
+}
+rwo=(--set support.packages.accessMode=ReadWriteOnce)
+# Default: RWX and the Deployment's strategy as before (none, Kubernetes' RollingUpdate).
+pvc_expect "accessMode default: RWX"           '^    - ReadWriteMany$' -- "${on[@]}"
+pvc_expect_not "accessMode default: no RWO"    'ReadWriteOnce' -- "${on[@]}"
+dep_expect_not "accessMode default: no strategy on the API" '^  strategy:' -- "${on[@]}"
+dep_expect_not "off: no strategy on the API"   '^  strategy:' --
+same "accessMode missing (--reuse-values) = the default" "${on[@]}" -- "${on[@]}" --set support.packages.accessMode=null
+same "explicit ReadWriteMany = the default"    "${on[@]}" -- "${on[@]}" --set support.packages.accessMode=ReadWriteMany
+same "off: accessMode RWO changes nothing"     -- "${rwo[@]}"
+same "off: accessMode RWO + 3 replicas changes nothing" --set api.replicas=3 -- "${rwo[@]}" --set api.replicas=3
+# RWO with one replica (api.replicas unset = Kubernetes' 1, or 1).
+pvc_expect "RWO: the PVC is ReadWriteOnce"     '^    - ReadWriteOnce$' -- "${on[@]}" "${rwo[@]}"
+pvc_expect_not "RWO: no ReadWriteMany PVC"     'ReadWriteMany' -- "${on[@]}" "${rwo[@]}"
+dep_expect "RWO, replicas unset: Recreate"     '^    type: Recreate$' -- "${on[@]}" "${rwo[@]}"
+dep_expect "RWO, replicas 1: Recreate"         '^    type: Recreate$' -- "${on[@]}" "${rwo[@]}" --set api.replicas=1
+dep_expect_not "RWO: no RollingUpdate"         '^ +(type: RollingUpdate|rollingUpdate:|maxSurge:)' -- "${on[@]}" "${rwo[@]}"
+# Refused.
+refused "RWO with 2 replicas stops the render" -- "${on[@]}" "${rwo[@]}" --set api.replicas=2
+refused "RWO with 3 replicas stops the render" -- "${on[@]}" "${rwo[@]}" --set api.replicas=3
+refused "RWO with 0 replicas stops the render" -- "${on[@]}" "${rwo[@]}" --set api.replicas=0
+refused "RWO with autoscaling stops the render" -- "${on[@]}" "${rwo[@]}" --set api.autoscaling.enabled=true
+refused "a bad accessMode stops the render"    -- "${on[@]}" --set support.packages.accessMode=ReadWriteOncePod
+refused "accessMode RWX in lower case stops the render" -- "${on[@]}" --set support.packages.accessMode=readwritemany
+refused "accessMode ReadOnlyMany stops the render" -- "${on[@]}" --set support.packages.accessMode=ReadOnlyMany
+if render "${on[@]}" "${rwo[@]}" --set api.replicas=2 | grep -q 'different nodes'; then
+  echo "ok   RWO + 2 replicas: the message says why"; else echo "FAIL RWO + 2 replicas: the message"; fail=1; fi
+# existingClaim: the operator's claim decides; accessMode is not read.
+same "existingClaim: accessMode RWO is ignored" "${on[@]}" --set support.packages.existingClaim=my-packages -- \
+  "${on[@]}" "${rwo[@]}" --set support.packages.existingClaim=my-packages
+expect "existingClaim + RWO + 3 replicas renders" '^kind: Deployment' -- "${on[@]}" "${rwo[@]}" \
+  --set support.packages.existingClaim=my-packages --set api.replicas=3
+
 exit $fail

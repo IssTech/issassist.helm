@@ -292,7 +292,7 @@ support:
     # It must be a PVC of its own: a claim this chart manages (api-postgres,
     # api-valkey, api-support-packages, …) stops the render.
     # … or leave existingClaim empty and the chart creates `api-support-packages`:
-    # ReadWriteMany, this size, on this StorageClass (~ = the cluster's default).
+    # accessMode below, this size, on this StorageClass (~ = the cluster's default).
     # Choose an ENCRYPTED StorageClass. Support packages are customer diagnostics
     # (logs, configuration, host names). RWX storage such as NFS or CephFS usually
     # carries data across the node network in clear, and may keep it unencrypted on
@@ -300,6 +300,14 @@ support:
     # krb5p, CephFS with msgr2 secure mode, or a cloud file service that encrypts),
     # and the same for an existingClaim.
     storageClass: ~
+    # ReadWriteMany (default) or ReadWriteOnce; anything else stops the render.
+    # ReadWriteOnce is for single-replica installs whose cluster only offers block
+    # storage (e.g. OpenStack Cinder): it needs exactly one API pod (api.replicas unset
+    # or 1, no autoscaling), or the render stops, because an RWO volume cannot be
+    # mounted by API pods on different nodes. The API is then updated with the
+    # Recreate strategy: the old pod stops before the new one starts, so an upgrade
+    # briefly stops the API. Not read with existingClaim: your own claim decides.
+    accessMode: ReadWriteMany
     # The volume must be at least maxGb + 12 GB: maxGb of kept packages, plus one
     # package of up to ~10 GB being written and its temporary files (TMPDIR below).
     # 32Gi fits the API's default maxGb of 20. The render refuses a size below

@@ -564,7 +564,13 @@ exit "$rc"
 Support packages (support.packages, isstech-issues#658) as JSON: {"enabled": bool,
 "claim": the PVC's name, "create": whether the chart creates it, "hosts": the storage
 hosts as one comma-separated string, "keepDays"/"maxCount"/"maxGb": strings ("" = the
-API's default), "resources": the API container's resources or {}}.
+API's default), "resources": the API container's resources or {}, "accessMode": the
+chart-created PVC's access mode, "" with existingClaim}.
+accessMode (default ReadWriteMany) is only read when the chart creates the PVC: with
+existingClaim the operator's claim decides. ReadWriteOnce is refused unless the API runs
+exactly one pod (api.replicas unset, which is Kubernetes' 1, or 1, and no
+api.autoscaling.enabled): an RWO volume cannot be mounted by API pods on different
+nodes. With it the API Deployment is Recreate (see deployment.yaml).
 Missing (an upgrade with --reuse-values from a chart without the key) is off. Anything
 but true or false for `enabled` stops the render, like a storage host that is not a
 plain host name: a typo must never widen where a support package may be uploaded.
@@ -627,6 +633,21 @@ plain host name: a typo must never widen where a support package may be uploaded
 {{- fail (printf "support.packages.size (%s) must be at least maxGb + 10 Gi (%dGi, maxGb %d%s): the volume holds maxGb of packages plus one being written." $size (add $maxGb 10) $maxGb (ternary "" ", the API's default" (ne $out.maxGb ""))) -}}
 {{- end -}}
 {{- end -}}
+{{- $mode := "" -}}
+{{- if not $claim -}}
+{{- $mode = ($p.accessMode | default "ReadWriteMany" | toString | trim) -}}
+{{- if not (has $mode (list "ReadWriteMany" "ReadWriteOnce")) -}}
+{{- fail (printf "support.packages.accessMode must be ReadWriteMany or ReadWriteOnce; got %q." $mode) -}}
+{{- end -}}
+{{- if eq $mode "ReadWriteOnce" -}}
+{{- $api := .Values.api | default dict -}}
+{{- $replicas := ternary "1" ($api.replicas | toString | trim) (kindIs "invalid" $api.replicas) -}}
+{{- $autoscale := (($api.autoscaling | default dict).enabled | default false) -}}
+{{- if or (ne $replicas "1") $autoscale -}}
+{{- fail (printf "support.packages.accessMode ReadWriteOnce needs exactly one API pod (api.replicas is %s%s): an RWO volume cannot be mounted by API pods on different nodes. Use ReadWriteMany storage, or run one API pod (api.replicas 1, no autoscaling)." $replicas (ternary ", api.autoscaling is on" "" (not (not $autoscale)))) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- $res := dict -}}
 {{- range $kind, $set := ($p.resources | default dict) -}}
 {{- $clean := dict -}}
@@ -644,6 +665,7 @@ plain host name: a typo must never widen where a support package may be uploaded
 {{- $_ := set $out "create" (not $claim) -}}
 {{- $_ := set $out "hosts" (join "," $hosts) -}}
 {{- $_ := set $out "resources" $res -}}
+{{- $_ := set $out "accessMode" $mode -}}
 {{- end -}}
 {{- $out | toJson -}}
 {{- end }}

@@ -16,6 +16,13 @@ metadata:
   name: api
 spec:
   replicas: {{ .Values.api.replicas }}
+  {{- if and $pkg.enabled $pkg.create (eq $pkg.accessMode "ReadWriteOnce") }}
+  # Recreate (support.packages.accessMode ReadWriteOnce): the default RollingUpdate
+  # starts the new pod while the old one still holds the RWO volume, and the rollout
+  # never finishes. Only then, so every other install renders as before.
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: api
