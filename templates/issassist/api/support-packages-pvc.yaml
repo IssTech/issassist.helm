@@ -1,14 +1,19 @@
 {{- $pkg := include "issassist.supportPackages" . | fromJson }}
 {{- if and .Values.api.enabled $pkg.enabled $pkg.create }}
+{{- if eq $pkg.accessMode "ReadWriteOnce" }}
+# The support package volume (support.packages, isstech-issues#658). ReadWriteOnce
+# (support.packages.accessMode): one API pod only, and the API Deployment is Recreate.
+{{- else }}
 # The support package volume (support.packages, isstech-issues#658). ReadWriteMany: a
 # package collected on one API pod is downloaded or sent from another.
+{{- end }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: {{ $pkg.claim }}
 spec:
   accessModes:
-    - ReadWriteMany
+    - {{ $pkg.accessMode }}
   {{- with .Values.support.packages.storageClass }}
   storageClassName: {{ . | quote }}
   {{- end }}
