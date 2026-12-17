@@ -20,7 +20,12 @@ per-component under real top-level keys. `values.yaml` has exactly these 13, in 
 `{{ if .Values.tsmAgent.enabled }}` in `templates/issassist/tsm-agent/deployment.yaml`.
 Disabling `tsmAgent.enabled` removes its Deployment plus its dependent Postgres/Valkey
 resources (`templates/dependencies/tsm-agent-postgres/`, `templates/dependencies/tsm-agent-valkey/`).
-`pgAdmin.enabled` (default `false`) gates `templates/tools/pgadmin/` the same way.
+`pgAdmin.enabled` (default `false`) gates `templates/tools/pgadmin/`, `templates/accounts/pgadmin.yaml`
+and `templates/certificates/pgadmin.yaml` the same way (#686). Its Ingress needs
+`pgAdmin.ingress.enabled` as well (default `false`: reach pgAdmin by port-forward). The
+`pgadmin` PVC and `pgadmin-auth` Secret also render while off if they already exist
+(`lookup`) and carry `helm.sh/resource-policy: keep`; checked by
+`scripts/check_pgadmin_gating_render.sh` and `scripts/check_unused_pvcs_render.sh`.
 Its PVC is the exception on purpose: it carries `helm.sh/resource-policy: keep` and is
 still rendered while pgAdmin is off when a `pgadmin` PVC already exists (`lookup`), so
 switching pgAdmin off never deletes saved pgAdmin settings. Every PVC the chart renders

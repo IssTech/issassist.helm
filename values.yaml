@@ -650,11 +650,19 @@ tsmAgent:
 
 # PgAdmin is a tool used to access the PostgreSQL databases in IssAssist
 # directly. It is hosted under /pgadmin if enabled.
+# pgAdmin: a database console for IssTech support and debugging. No IssAssist component
+# uses it; the API and the TSM agent talk to their Postgres directly.
 pgAdmin:
   enabled: false
 
+  # Publish pgAdmin at <publicDomainName><basePath>/pgadmin. Needs pgAdmin.enabled as
+  # well. Off by default (#686): reach pgAdmin with
+  #   kubectl -n <namespace> port-forward svc/pgadmin 8080:5050
+  # and open http://localhost:8080<basePath>/pgadmin
+  # NOTE: `helm upgrade --reuse-values` keeps the value stored by an older chart (true);
+  # set it explicitly to false there.
   ingress:
-    enabled: true
+    enabled: false
     annotations: { }
 
 # Cluster-scoped resources created by this chart.
