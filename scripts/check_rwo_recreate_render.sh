@@ -11,8 +11,8 @@
 #     Postgres + Valkey, pgAdmin) are exactly {"type": "Recreate"} and one replica, when
 #     the set renders them; ci/all-optional-values.yaml must render all seven.
 #   * Generic: any Deployment that mounts a chart-rendered ReadWriteOnce PVC has one
-#     replica and Recreate, so a new one (or webgui's commented-out static-files claim
-#     coming back with replicas: 3) fails here rather than at an upgrade.
+#     replica and Recreate, so a new one (or a claim mounted by webgui, which runs
+#     replicas: 3) fails here rather than at an upgrade.
 #   * Every other Deployment's strategy is pinned below: this change touched none of them.
 # The api Deployment's own RWO case (support.packages.accessMode) is in
 # check_support_packages_render.sh.
