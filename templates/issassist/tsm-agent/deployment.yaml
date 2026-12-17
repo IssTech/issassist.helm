@@ -38,15 +38,20 @@ spec:
           args:
             - "-c"
             - |
-              mkdir /app/data/cert
-              cp /mnt/certs/tls.key /app/data/cert/tsm-agent.key && \
+              {{- /* Both private keys are created 0600 (umask 077, in a subshell so the
+                     agent keeps its own umask) and never pass through 0644/0755: the
+                     old `chmod 755 -R` ran before `chmod 600` (#682, as helm#65 did for
+                     the API). mkdir -p: the directory may exist when the script runs
+                     again. check_agent_key_mode_render.sh runs these lines. */}}
+              mkdir -p /app/data/cert
+              (umask 077 && cp /mnt/certs/tls.key /app/data/cert/tsm-agent.key) && \
               cp /mnt/certs/tls.crt /app/data/cert/tsm-agent.crt && \
               cp /mnt/issassist-ca.crt /app/data/cert/issassist-ca.crt && \
-              cp /mnt/messaging-certs/tls.key /app/data/messaging.key && \
+              (umask 077 && cp /mnt/messaging-certs/tls.key /app/data/messaging.key) && \
               cp /mnt/messaging-certs/tls.crt /app/data/messaging.crt && \
               chown -R tsm_agent:tsm_agent /app/data/cert && \
               chown tsm_agent:tsm_agent /app/data/messaging.key && \
-              chmod 755 -R /app/data/cert && \
+              chmod 755 /app/data/cert /app/data/cert/tsm-agent.crt /app/data/cert/issassist-ca.crt && \
               chmod 600 /app/data/cert/tsm-agent.key && \
               chmod 600 /app/data/messaging.key && \
               export IA_K8S_AUTH_TOKEN=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token) && \
