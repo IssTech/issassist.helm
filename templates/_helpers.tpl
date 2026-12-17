@@ -357,6 +357,44 @@ name different Secrets. Read through `default dict` for --reuse-values from olde
 {{- end }}
 
 {{/*
+The API container's securityContext as YAML (api.securityContext, isstech-issues#682).
+Starts from the hardened set below (the same as values.yaml) and overlays only the keys
+the operator sets, so `readOnlyRootFilesystem: false` loosens that one key and keeps the
+rest. This matters for an upgrade with --reuse-values: the old release's values have no
+api.securityContext, values.yaml's defaults are not merged in, and one --set would
+otherwise be the whole map (helm#65 review L1). A key set to "" is removed, e.g.
+`runAsUser: ""` where the platform assigns the user ID: Helm drops a `null` before the
+template sees it, so null cannot remove a key.
+runAsUser/runAsGroup are numeric because the image's USER is the name `issassist`:
+the kubelet cannot verify runAsNonRoot against a name and refuses to start the pod.
+A boolean key given as anything but true or false stops the render: a quoted "false"
+must not silently harden or loosen anything.
+*/}}
+{{- define "issassist.apiSecurityContext" -}}
+{{- $in := (.Values.api | default dict).securityContext -}}
+{{- if kindIs "invalid" $in }}{{ $in = dict }}{{ end -}}
+{{- if not (kindIs "map" $in) -}}
+{{- fail "api.securityContext must be a map (a container securityContext), e.g. readOnlyRootFilesystem: false" -}}
+{{- end -}}
+{{- $sc := dict "runAsNonRoot" true "runAsUser" 1000 "runAsGroup" 1000
+      "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true
+      "capabilities" (dict "drop" (list "ALL"))
+      "seccompProfile" (dict "type" "RuntimeDefault") -}}
+{{- range $k := keys $in | sortAlpha -}}
+{{- $v := get $in $k -}}
+{{- if or (kindIs "invalid" $v) (and (kindIs "string" $v) (eq $v "")) -}}
+{{- $_ := unset $sc $k -}}
+{{- else -}}
+{{- if and (has $k (list "runAsNonRoot" "allowPrivilegeEscalation" "readOnlyRootFilesystem" "privileged")) (not (kindIs "bool" $v)) -}}
+{{- fail (printf "api.securityContext.%s must be true or false" $k) -}}
+{{- end -}}
+{{- $_ := set $sc $k $v -}}
+{{- end -}}
+{{- end -}}
+{{- toYaml $sc -}}
+{{- end }}
+
+{{/*
 The API pod's fsGroup, or "" for none (as before 2026/11/27). Set while a key is mounted
 0440 into the pod, so the API's group can read it and no other uid can: the LLM client
 key (aiAnalysis.providers.local.clientTls, its own fsGroup) or the restore-test token

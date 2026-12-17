@@ -1,18 +1,54 @@
+{{- /*
+The tsm-agent's rights in sp-restore-tests for the IBM SP restore tests on Kubernetes,
+bound there only (rolebindings.yaml). Was "*" on every resource below plus PVCs and PVs
+until isstech-issues#682. The calls are in issassist-tsm-agent
+src/tsm_agent/restore_testing/env/linux_k8s.py, which exists in two lines today, and
+this role covers both until the branches are reconciled:
+- review runs each test as a Deployment;
+- master and review-v1.5 (08d9902, 2026-11-20, "Use StatefulSet rather than Deployments
+  for restore tests") run it as a StatefulSet. The chart's default agent image 1.5.0
+  is that line.
+Once the two agree, drop the workload kind neither uses.
+* deployments (review): create (start_sync), get (clean_up_remnants waits for the
+  404), delete (clean_up_remnants).
+* statefulsets (master): create (start_sync L326), list and watch (start_sync L331-333
+  watches it until a replica is ready), delete (clean_up_remnants L428), get
+  (clean_up_remnants L452 waits for the 404).
+* pods (both lines): list and watch (get_pod_name's watch, clean_up_remnants' list).
+  No get, no create: the workload's controller creates the pod.
+* pods/log (both): get (start_sync follows the log until the client is ready).
+* pods/exec (both): get and create. Every exec is a websocket GET; Kubernetes 1.31 and
+  later authorise that as create (AuthorizePodWebsocketUpgradeCreatePermission),
+  earlier releases as get.
+* configmaps (both): create and delete (the CA certificate per test).
+* Secrets are a Role of their own (tsm-agent/restore-tests.yaml, #644).
+* No PVCs: in both lines the test pod's volume is ephemeral, its claim created by
+  Kubernetes' own controller. No PVs: cluster-scoped, which a RoleBinding cannot grant anyway.
+A new call in the agent needs its verb here; check_api_security_context_render.sh holds
+this list.
+*/}}
 {{- if .Values.clusterScoped.create }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: sp-restore-tester
 rules:
-- apiGroups: ["", "apps"]
-  resources:
-    - "deployments"
-    - "pods"
-    - "pods/log"
-    - "pods/exec"
-    - "persistentvolumeclaims"
-    - "persistentvolumes"
-    - "configmaps"
-  verbs:
-    - "*"
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["create", "get", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["statefulsets"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create", "get"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create", "delete"]
 {{- end }}

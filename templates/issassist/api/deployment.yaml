@@ -78,6 +78,12 @@ spec:
         - name: api
           image: {{ .Values.api.image }}
           imagePullPolicy: Always
+          # api.securityContext (isstech-issues#682). With the root filesystem read-only,
+          # the API writes only to the volumes below: /app/data (the start script's
+          # certificate copies), /tmp (TMPDIR) and, with support.packages, the package
+          # volume.
+          securityContext:
+            {{- include "issassist.apiSecurityContext" . | nindent 12 }}
           ports:
             - containerPort: 8000
           command:
@@ -85,12 +91,17 @@ spec:
           args:
             - "-c"
             - |
-              mkdir /app/data/cert
-              cp /mnt/certs/tls.key /app/data/cert/api.key && \
+              {{- /* The private key is created 0600 (umask 077, in a subshell so the API
+                     keeps its own umask) and never passes through 0644/0755: the old
+                     `chmod 755 -R` ran before `chmod 600` (#682, helm#65 review I1).
+                     mkdir -p: /app/data is an emptyDir that outlives a container
+                     restart. check_api_security_context_render.sh runs these lines. */}}
+              mkdir -p /app/data/cert
+              (umask 077 && cp /mnt/certs/tls.key /app/data/cert/api.key) && \
               cp /mnt/certs/tls.crt /app/data/cert/api.crt && \
               cp /mnt/issassist-ca.crt /app/data/cert/issassist-ca.crt && \
               chown -R issassist:issassist /app/data/cert && \
-              chmod 755 -R /app/data/cert && \
+              chmod 755 /app/data/cert /app/data/cert/api.crt /app/data/cert/issassist-ca.crt && \
               chmod 600 /app/data/cert/api.key && \
               {{- if $pkg.enabled }}
               mkdir -p /var/lib/issassist/support/packages /var/lib/issassist/support/tmp && \
@@ -407,6 +418,17 @@ spec:
             - name: IA_CORS_ALLOWED_ORIGINS
               value: '"{{- template "webGUIOrigin" . }}"'
           volumeMounts:
+            # The image's data directory, writable with a read-only root filesystem
+            # (#682): the start script copies the certificates into /app/data/cert. The
+            # image declares it a VOLUME, which a container runtime may or may not turn
+            # into a writable directory; this makes it one everywhere. Before
+            # config.toml, which is mounted inside it.
+            - name: api-data
+              mountPath: "/app/data"
+            # TMPDIR (#682): the Kasten client's CA file and spooled bundle parts that
+            # outgrow memory. With support.packages TMPDIR is on the package volume.
+            - name: api-tmp
+              mountPath: "/tmp"
             - name: api-config
               mountPath: "/app/data/config.toml"
               subPath: "config.toml"
@@ -438,6 +460,17 @@ spec:
               mountPath: "/var/lib/issassist/support"
             {{- end }}
       volumes:
+        # In memory, so the copy of the API's private key never lands on the node's
+        # disk (it was in the container's writable layer before #682). Only the three
+        # certificate files are written here: a few KB.
+        - name: api-data
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+        # On the node's disk like the writable layer it replaces, and unbounded like it:
+        # a size limit here would evict the pod in the middle of a download.
+        - name: api-tmp
+          emptyDir: {}
         - name: api-config
           configMap:
             name: api-config
