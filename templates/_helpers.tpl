@@ -583,6 +583,33 @@ plain host name: a typo must never widen where a support package may be uploaded
 {{- end -}}
 {{- $out := dict "enabled" false -}}
 {{- if $on -}}
+{{- /* Defaults, for a key that is MISSING (hasKey), not one set to empty. An upgrade with
+       --reuse-values renders with the old chart's values.yaml, which has no
+       support.packages keys at all: without these, size was missing (refused) and
+       storageHosts rendered empty. An explicit storageHosts: "" stays "send nothing",
+       and an explicit "" resource stays "no limit". These must equal values.yaml:
+       check_support_packages_render.sh compares the two renders byte for byte.
+       keepDays/maxCount/maxGb/existingClaim/storageClass default to unset. */ -}}
+{{- $defaults := dict "size" "32Gi" "storageHosts" "s3.sto1.safedc.net" "accessMode" "ReadWriteMany" "resources" (dict "limits" (dict "memory" "4Gi" "ephemeral-storage" "2Gi") "requests" (dict "memory" "1Gi" "ephemeral-storage" "512Mi")) -}}
+{{- $p = deepCopy $p -}}
+{{- range $k, $v := $defaults -}}
+{{- if not (hasKey $p $k) -}}
+{{- $_ := set $p $k (deepCopy $v) -}}
+{{- else if and (eq $k "resources") (kindIs "map" (index $p $k)) -}}
+{{- $r := index $p $k -}}
+{{- range $kind, $set := $v -}}
+{{- if not (hasKey $r $kind) -}}
+{{- $_ := set $r $kind (deepCopy $set) -}}
+{{- else if kindIs "map" (index $r $kind) -}}
+{{- range $name, $q := $set -}}
+{{- if not (hasKey (index $r $kind) $name) -}}
+{{- $_ := set (index $r $kind) $name $q -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- $claim := ($p.existingClaim | default "" | toString | trim) -}}
 {{- if and $claim (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,251}[a-z0-9])?$" $claim)) -}}
 {{- fail "support.packages.existingClaim must be the name of a PersistentVolumeClaim (lower-case letters, digits and '-')." -}}
@@ -666,6 +693,7 @@ plain host name: a typo must never widen where a support package may be uploaded
 {{- $_ := set $out "hosts" (join "," $hosts) -}}
 {{- $_ := set $out "resources" $res -}}
 {{- $_ := set $out "accessMode" $mode -}}
+{{- $_ := set $out "size" ($p.size | default "" | toString | trim) -}}
 {{- end -}}
 {{- $out | toJson -}}
 {{- end }}
