@@ -20,7 +20,7 @@ spec:
 
       containers:
         - name: webgui
-          image: {{ .Values.webGUI.image }}
+          image: {{ include "issassist.productImage" (list . "webGUI.image" .Values.webGUI.image) | quote }}
           imagePullPolicy: Always
           ports:
             - containerPort: 8000

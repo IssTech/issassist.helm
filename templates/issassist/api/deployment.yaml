@@ -83,7 +83,7 @@ spec:
 
       containers:
         - name: api
-          image: {{ .Values.api.image }}
+          image: {{ include "issassist.productImage" (list . "api.image" .Values.api.image) | quote }}
           imagePullPolicy: Always
           # api.securityContext (isstech-issues#682). With the root filesystem read-only,
           # the API writes only to the volumes below: /app/data (the start script's
@@ -228,6 +228,14 @@ spec:
             # node's disk (review L6).
             - name: TMPDIR
               value: "/var/lib/issassist/support/tmp"
+            {{- end }}
+            # The images this installation runs, as pulled (#643 step 4): the API reports
+            # only where each comes from to the IssTech Dashboard, never a tag or digest.
+            - name: IA_API_IMAGE
+              value: {{ include "issassist.productImage" (list . "api.image" .Values.api.image) | quote }}
+            {{- if .Values.tsmAgent.enabled }}
+            - name: IA_RESTORE_TEST_IMAGE
+              value: {{ include "issassist.restoreTestImage" . | quote }}
             {{- end }}
             # The pull Secret IssTech manages (imageCredentials.managedByIssTech, #643
             # step 2): whether the API asks the Dashboard for the key, the Secret it

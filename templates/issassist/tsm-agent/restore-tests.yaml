@@ -17,7 +17,10 @@ What the tsm-agent needs in sp-restore-tests, beyond the ClusterRole sp-restore-
 {{- if and .Values.clusterScoped.create .Values.tsmAgent.enabled }}
 {{- $pull := include "issassist.restoreTestPullSecret" . }}
 {{- $rt := ((.Values.tsmAgent | default dict).restoreTests | default dict) }}
-{{- if and $pull (not .Values.imageCredentials.existingSecret) (not $rt.imagePullSecret) }}
+{{- /* Only the chart's own isstech-repository-auth: when the pull Secret follows the
+       host to the managed registry (#643 step 3), $pull is isstech-managed-pull, which
+       is the API's to write (templates/managed-pull.yaml) and never rendered here. */}}
+{{- if and (eq $pull "isstech-repository-auth") (not .Values.imageCredentials.existingSecret) (not $rt.imagePullSecret) }}
 # imageCredentials, as the release namespace has it: the restore-test pods pull with it.
 apiVersion: v1
 kind: Secret
