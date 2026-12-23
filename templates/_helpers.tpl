@@ -56,6 +56,11 @@ to "" is refused.
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*(:[0-9]{1,5})?$" $registry) -}}
 {{- fail "imageCredentials.managedRegistry must be a registry hostname[:port] in lowercase, e.g. registry.isstech.io (no scheme, no path)" -}}
 {{- end -}}
+{{- /* GitHub's registry is where the installation's own credential works: a managed key
+       for it would be listed before that credential (#643 step 3, security review L2). */ -}}
+{{- if eq $registry "ghcr.io" -}}
+{{- fail "imageCredentials.managedRegistry must be IssTech's registry (registry.isstech.io), not ghcr.io: on ghcr.io your own pull Secret is the login" -}}
+{{- end -}}
 {{- $registry -}}
 {{- end }}
 
@@ -95,10 +100,77 @@ installation's own Secret first, then the managed one when it is on (K3). Use wi
 nindent at the list's position.
 */}}
 {{- define "issassist.imagePullSecrets" -}}
+{{- if include "issassist.pullsFromManagedRegistry" . -}}
+- name: {{ include "issassist.managedPullSecret" . }}
+- name: {{ include "issassist.imagePullSecretName" . }}
+{{- else -}}
 - name: {{ include "issassist.imagePullSecretName" . }}
 {{- with include "issassist.managedPullSecret" . }}
 - name: {{ . }}
 {{- end }}
+{{- end -}}
+{{- end }}
+
+{{/*
+The registry IssTech's own images are pulled from (imageCredentials.imageRegistry,
+isstech-issues#643 step 3): hostname[:port] in lowercase, no scheme or path. Default
+ghcr.io, also for a release whose values predate the key (`--reuse-values`); a value
+set to "" is refused. Only image references that start with `ghcr.io/isstech/` are
+moved to it (issassist.productImage); every other reference is left exactly as given.
+*/}}
+{{- define "issassist.imageRegistry" -}}
+{{- $creds := .Values.imageCredentials | default dict -}}
+{{- $registry := "ghcr.io" -}}
+{{- if and (hasKey $creds "imageRegistry") (not (kindIs "invalid" $creds.imageRegistry)) -}}
+{{- $registry = toString $creds.imageRegistry -}}
+{{- end -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*(:[0-9]{1,5})?$" $registry) -}}
+{{- fail "imageCredentials.imageRegistry must be a registry hostname[:port] in lowercase, e.g. ghcr.io or registry.isstech.io (no scheme, no path)" -}}
+{{- end -}}
+{{- $registry -}}
+{{- end }}
+
+{{/*
+"true" when IssTech's images are pulled from the registry the managed key is for
+(imageCredentials.imageRegistry equals imageCredentials.managedRegistry), else "".
+The pull Secret follows the host: there the managed key is the credential, so it is
+listed first. Fails the render when that host is chosen with the managed key off:
+nothing else could log in to it.
+*/}}
+{{- define "issassist.pullsFromManagedRegistry" -}}
+{{- if eq (include "issassist.imageRegistry" .) (include "issassist.managedRegistry" .) -}}
+{{- if not (include "issassist.managedPullSecret" .) -}}
+{{- fail "imageCredentials.imageRegistry is the managed registry (imageCredentials.managedRegistry), whose only login is the key IssTech manages: set imageCredentials.managedByIssTech: true, or imageCredentials.imageRegistry: ghcr.io to pull with your own credential" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+A product image the chart runs, refused unless pinned by digest, then moved to
+imageCredentials.imageRegistry when it is one of IssTech's own on ghcr.io
+(isstech-issues#643 step 3). Call with (list . "<values key>" <image>).
+  * Pinned by digest: `<name>[:<tag>]@sha256:<64 hex>`. A tag may stay in front of the
+    digest so the build version (x.y.z-<build>) can be read; the runtime pulls by the
+    digest. A tag alone is refused: it can be moved to other contents, and a registry
+    in between (the proxy, a mirror) could serve something else under it.
+  * Moved only when it starts with exactly `ghcr.io/isstech/`: that prefix becomes
+    `<imageRegistry>/isstech/`. A customer mirror, another organisation on ghcr.io or
+    any other reference is returned unchanged. The digest is kept, so the image pulled
+    is the same bytes whichever registry serves it.
+The value is not quoted in the error: say which key, never echo what was given.
+*/}}
+{{- define "issassist.productImage" -}}
+{{- $root := index . 0 -}}{{- $key := index . 1 -}}
+{{- $image := toString (index . 2 | default "") -}}
+{{- if not (regexMatch "^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$" $image) -}}
+{{- fail (printf "%s must be pinned by digest: <image>[:<tag>]@sha256:<64 hex>, e.g. ghcr.io/isstech/issassist-api:1.6.0-12@sha256:<digest> (isstech-issues#643). A tag alone can be moved to other contents and is refused. Find the digest with: docker buildx imagetools inspect <image>:<tag>" $key) -}}
+{{- end -}}
+{{- if hasPrefix "ghcr.io/isstech/" $image -}}
+{{- printf "%s/isstech/%s" (include "issassist.imageRegistry" $root) (trimPrefix "ghcr.io/isstech/" $image) -}}
+{{- else -}}
+{{- $image -}}
+{{- end -}}
 {{- end }}
 
 {{/*
@@ -155,6 +227,9 @@ The registry Secret IBM Bob's run pods pull their images with, in the run namesp
 The registry Secret the IBM SP restore-test pods pull their image with, in
 sp-restore-tests (isstech-issues#643): "" for none. Same rules as Bob's run pods:
   * tsmAgent.restoreTests.imagePullSecret set: that name ("none": no Secret);
+  * else, when the image (after issassist.productImage) is on the managed registry
+    and the chart renders the managed Secret in sp-restore-tests: isstech-managed-pull
+    (#643 step 3, the pull Secret follows the host);
   * else imageCredentials.existingSecret: the same name, which the operator also
     creates in sp-restore-tests;
   * else isstech-repository-auth, which the chart renders there from
@@ -167,7 +242,14 @@ Read through `default dict`: `--reuse-values` from a release without these keys.
 {{- $rt := ((.Values.tsmAgent | default dict).restoreTests | default dict) -}}
 {{- $name := toString ($rt.imagePullSecret | default "") -}}
 {{- if ne $name "none" -}}
-{{- if not $name -}}{{- $name = include "issassist.imagePullSecretName" . -}}{{- end -}}
+{{- if not $name -}}
+{{- $host := first (splitList "/" (include "issassist.restoreTestImage" .)) -}}
+{{- if and (eq $host (include "issassist.managedRegistry" .)) (include "issassist.managedPullInRestoreTests" .) -}}
+{{- $name = include "issassist.managedPullSecret" . -}}
+{{- else -}}
+{{- $name = include "issassist.imagePullSecretName" . -}}
+{{- end -}}
+{{- end -}}
 {{- if or (gt (len $name) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $name)) -}}
 {{- fail "tsmAgent.restoreTests.imagePullSecret must be a Secret name or \"none\"" -}}
 {{- end -}}
@@ -179,15 +261,14 @@ Read through `default dict`: `--reuse-values` from a release without these keys.
 {{- end }}
 
 {{/*
-The restore-test client image (isstech-issues#643), refused unless pinned by digest.
+The restore-test client image (isstech-issues#643), refused unless pinned by digest and
+moved to imageCredentials.imageRegistry like the other product images
+(issassist.productImage). The agent is given this reference as it is.
 */}}
 {{- define "issassist.restoreTestImage" -}}
 {{- $rt := ((.Values.tsmAgent | default dict).restoreTests | default dict) -}}
 {{- $image := toString ($rt.image | default "ghcr.io/isstech/tsm-client-docker@sha256:f01d21e4bc97c67cd6d7e2b5416589b5f63032c89c27737245f8b712c683038d") -}}
-{{- if not (regexMatch "^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$" $image) -}}
-{{- fail "tsmAgent.restoreTests.image must be pinned by digest (…@sha256:<64 hex>)" -}}
-{{- end -}}
-{{- $image -}}
+{{- include "issassist.productImage" (list . "tsmAgent.restoreTests.image" $image) -}}
 {{- end }}
 
 {{/*
@@ -502,21 +583,33 @@ never renders one.
 {{- end }}
 
 {{/*
+The agent image this chart ships: the same reference as tsmAgent.image in values.yaml
+(scripts/check_image_registry_render.sh fails when the two differ). Helm does not give
+templates the chart's values.yaml, so the reference is repeated here for
+issassist.agentImageReleaseWarning. Change both together.
+*/}}
+{{- define "issassist.shippedAgentImage" -}}
+ghcr.io/isstech/issassist-tsm-agent:sha-339a71406c1bb83adcf14a5291e5c113152f8b0e@sha256:09a3c80b4ed673b58702b572b3572c8c33e74e1b3bd3de0c8a69bfd385c599e6
+{{- end }}
+
+{{/*
 A warning for NOTES.txt (#646): the agent image is not tagged with this chart's
 release (appVersion; a "-<build>" suffix is ignored). tsmAgent.grpc.allowedClients
-takes effect only with the agent image of the same release. A digest or a missing
-tag cannot be checked, and warns too. Empty when the agent or TLS is off.
+takes effect only with the agent image of the same release. Images are pinned by
+digest (#643 step 3), so the tag is read in front of the digest (`name:tag@sha256:…`).
+The image this chart ships (issassist.shippedAgentImage) is of its release by definition,
+whatever its tag says (the agent's images carry only a sha-<commit> tag). A digest
+without a tag cannot be checked, and warns. Empty when the agent or TLS is off.
 */}}
 {{- define "issassist.agentImageReleaseWarning" -}}
 {{- if and .Values.tsmAgent.enabled (eq (include "issassist.agentGrpcTls" .) "true") }}
 {{- $image := toString .Values.tsmAgent.image }}
+{{- $shipped := include "issassist.shippedAgentImage" . }}
 {{- $tag := "" }}
-{{- if not (contains "@" $image) }}
-{{- $last := last (splitList "/" $image) }}
+{{- $last := last (splitList "/" (first (splitList "@" $image))) }}
 {{- if contains ":" $last }}{{ $tag = last (splitList ":" $last) }}{{ end }}
-{{- end }}
 {{- $release := first (splitList "-" $tag) }}
-{{- if ne $release (toString .Chart.AppVersion) }}
+{{- if and (ne $image $shipped) (ne $release (toString .Chart.AppVersion)) }}
 
 WARNING: the IBM Storage Protect agent image ({{ $image }}) is not tagged with this chart's
 release ({{ .Chart.AppVersion }}). tsmAgent.grpc.allowedClients (#646) takes effect

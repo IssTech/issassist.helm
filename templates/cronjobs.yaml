@@ -45,7 +45,7 @@ spec:
             {{- include "issassist.imagePullSecrets" . | nindent 12 }}
           containers:
             - name: sync-all-operations-centers
-              image: {{ .Values.tsmAgent.image }}
+              image: {{ include "issassist.productImage" (list . "tsmAgent.image" .Values.tsmAgent.image) | quote }}
               imagePullPolicy: IfNotPresent
               command:
                 - /bin/sh
@@ -85,7 +85,7 @@ spec:
             {{- include "issassist.imagePullSecrets" . | nindent 12 }}
           containers:
             - name: sync-all-dedup-stats
-              image: {{ .Values.tsmAgent.image }}
+              image: {{ include "issassist.productImage" (list . "tsmAgent.image" .Values.tsmAgent.image) | quote }}
               imagePullPolicy: IfNotPresent
               command:
                 - /bin/sh

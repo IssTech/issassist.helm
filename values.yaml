@@ -345,7 +345,11 @@ support:
 
 api:
   enabled: true
-  image: 'ghcr.io/isstech/issassist-api:1.5.0'
+  # Pinned by digest (isstech-issues#643): <image>[:<tag>]@sha256:<64 hex>. A tag alone
+  # is refused. The tag in front of the digest names the build; the digest is what is
+  # pulled. Your own mirror is used as given; only ghcr.io/isstech/... is moved to
+  # imageCredentials.imageRegistry.
+  image: 'ghcr.io/isstech/issassist-api:1.5.0-695@sha256:5cef90725d314b5380f70229befc2d63631d4bc318d116818a859f03b7c5d209'
   # The proxies whose X-Forwarded-For / -Proto headers the API trusts, as a
   # comma-separated list of IP addresses or CIDRs: the ingress controller's pod CIDR or
   # addresses. Empty (default) trusts none, so logs and the audit trail show the
@@ -493,7 +497,11 @@ api:
 webGUI:
   enabled: true
   replicas: 3
-  image: 'ghcr.io/isstech/issassist-webgui:1.5.0'
+  # Pinned by digest (isstech-issues#643): <image>[:<tag>]@sha256:<64 hex>. A tag alone
+  # is refused. The tag in front of the digest names the build; the digest is what is
+  # pulled. Your own mirror is used as given; only ghcr.io/isstech/... is moved to
+  # imageCredentials.imageRegistry.
+  image: 'ghcr.io/isstech/issassist-webgui:1.5.0-537@sha256:e08b1ea4d56912bc2990a4b777a11817bd88d4cf59797114f1a5c6de17208587'
 
   service:
     # Can be "ClusterIP", "NodePort" or "LoadBalancer".
@@ -505,7 +513,11 @@ webGUI:
 tsmAgent:
   enabled: true
   replicas: 3
-  image: 'ghcr.io/isstech/issassist-tsm-agent:1.5.0'
+  # Pinned by digest (isstech-issues#643): <image>[:<tag>]@sha256:<64 hex>. A tag alone
+  # is refused. The tag in front of the digest names the build (the agent's images carry only sha-<commit>); the digest is what is
+  # pulled. Your own mirror is used as given; only ghcr.io/isstech/... is moved to
+  # imageCredentials.imageRegistry.
+  image: 'ghcr.io/isstech/issassist-tsm-agent:sha-339a71406c1bb83adcf14a5291e5c113152f8b0e@sha256:09a3c80b4ed673b58702b572b3572c8c33e74e1b3bd3de0c8a69bfd385c599e6'
 
   sync:
     # These two syncs are jobs inside IssAssist now, scheduled under
@@ -569,7 +581,9 @@ tsmAgent:
     # so the chart refuses one. Pulled IfNotPresent. To use an image you built
     # yourself, build it from IssTech/tsm-client-docker (the agent runs that
     # image's /__issassist/entrypoint.py; a pod whose image has none refuses to
-    # start), push it to your registry and put its digest here.
+    # start), push it to your registry and put its digest here. Like the images
+    # above, a ghcr.io/isstech/... reference is moved to imageCredentials.imageRegistry
+    # and any other is used as given.
     image: "ghcr.io/isstech/tsm-client-docker@sha256:f01d21e4bc97c67cd6d7e2b5416589b5f63032c89c27737245f8b712c683038d"
     # The registry Secret the restore test pods pull that image with, in the
     # namespace sp-restore-tests:
@@ -876,6 +890,20 @@ imageCredentials:
   # false: none of this is rendered; only your own pull Secret is used. A Secret
   # created earlier stays until you delete it as above.
   managedByIssTech: true
+
+  # The registry IssTech's own images are pulled from (isstech-issues#643 step 3):
+  # every image reference that starts with ghcr.io/isstech/ (api.image, webGUI.image,
+  # tsmAgent.image, tsmAgent.restoreTests.image) is pulled from <imageRegistry>/isstech/…
+  # instead, with the same digest. Any other reference, such as your own mirror, is
+  # never changed. hostname[:port].
+  #   ghcr.io (default): as before; pods use your own pull Secret first and the
+  #           managed one second.
+  #   registry.isstech.io (the managedRegistry below): IssTech's registry, where the
+  #           managed key is the login, so pods list isstech-managed-pull first and
+  #           restore tests pull with it. Needs managedByIssTech: true and outbound
+  #           HTTPS to that host. If you use your own GitHub token, keep ghcr.io.
+  # The default stays ghcr.io until the release that moves IssTech to its registry.
+  imageRegistry: "ghcr.io"
 
   # The registry host the managed key is for. The API accepts a key from the
   # Dashboard only when it names this host, and refuses any other. hostname[:port].

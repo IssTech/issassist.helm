@@ -29,7 +29,7 @@ spec:
 
       containers:
         - name: tsm-agent
-          image: {{ .Values.tsmAgent.image }}
+          image: {{ include "issassist.productImage" (list . "tsmAgent.image" .Values.tsmAgent.image) | quote }}
           imagePullPolicy: Always
           ports:
             - containerPort: 50051

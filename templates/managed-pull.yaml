@@ -25,7 +25,8 @@ imageCredentials.managedByIssTech, on by default).
   watch or delete, and no other Secret.
 
 Pods the chart runs list this Secret second, after the installation's own pull Secret
-(issassist.imagePullSecrets). Image references are unchanged.
+(issassist.imagePullSecrets), or first when imageCredentials.imageRegistry is the managed
+registry (#643 step 3, issassist.productImage moves the image references there).
 */}}
 {{- $name := include "issassist.managedPullSecret" . }}
 {{- if $name }}

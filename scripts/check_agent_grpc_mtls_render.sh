@@ -274,15 +274,17 @@ check_notes() {  # check_notes <description> <warn|quiet> -- helm args...
   if grep -q "$warn" <<<"$out"; then got=warn; else got=quiet; fi
   if [ "$got" = "$want" ]; then ok "$what: NOTES $want"; else bad "$what: NOTES $want (got $got)"; fi
 }
+# Images are pinned by digest (#643 step 3): the tag is read in front of the digest.
+D=$(printf 'b%.0s' $(seq 64))
 check_notes "default image"                     quiet -- 
-check_notes "image tag = appVersion"            quiet -- --set "tsmAgent.image=$img:$app"
-check_notes "image tag = appVersion-build"      quiet -- --set "tsmAgent.image=$img:$app-262"
-check_notes "older image"                       warn  -- --set "tsmAgent.image=$img:1.4.2"
-check_notes "older image, registry with port"   warn  -- --set "tsmAgent.image=reg.local:5000/isstech/issassist-tsm-agent:1.4.2"
-check_notes "no tag"                            warn  -- --set "tsmAgent.image=$img"
-check_notes "digest (cannot be checked)"        warn  -- --set "tsmAgent.image=$img@sha256:0000"
-check_notes "older image, TLS off"              quiet -- --set "tsmAgent.image=$img:1.4.2" --set tsmAgent.grpc.tls.enabled=false
-check_notes "older image, agent off"            quiet -- --set "tsmAgent.image=$img:1.4.2" --set tsmAgent.enabled=false
+check_notes "image tag = appVersion"            quiet -- --set "tsmAgent.image=$img:$app@sha256:$D"
+check_notes "image tag = appVersion-build"      quiet -- --set "tsmAgent.image=$img:$app-262@sha256:$D"
+check_notes "older image"                       warn  -- --set "tsmAgent.image=$img:1.4.2@sha256:$D"
+check_notes "older image, registry with port"   warn  -- --set "tsmAgent.image=reg.local:5000/isstech/issassist-tsm-agent:1.4.2@sha256:$D"
+check_notes "digest without a tag (cannot be checked)" warn -- --set "tsmAgent.image=$img@sha256:$D"
+check_notes "a sha- tag that is not the shipped image" warn -- --set "tsmAgent.image=$img:sha-0123abc@sha256:$D"
+check_notes "older image, TLS off"              quiet -- --set "tsmAgent.image=$img:1.4.2@sha256:$D" --set tsmAgent.grpc.tls.enabled=false
+check_notes "older image, agent off"            quiet -- --set "tsmAgent.image=$img:1.4.2@sha256:$D" --set tsmAgent.enabled=false
 
 [ "$fail" = 0 ] && echo "all checks passed"
 exit "$fail"

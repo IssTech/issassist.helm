@@ -3,9 +3,13 @@ Helm 3 chart (`Chart.yaml` `apiVersion: v2`, `version: 1.5.0`) that deploys the 
 stack. Style: [`../CLAUDE.md`](../CLAUDE.md) (Helm section).
 
 ## This chart IS the product
-The chart pins the 3 product image tags in `values.yaml`: `api.image` (issassist-api),
-`webGUI.image` (issassist-webgui), `tsmAgent.image` (issassist-tsm-agent) — currently all
-`ghcr.io/isstech/issassist-*:1.5.0` on `review`. It also bundles supporting images (postgres:17 x2,
+The chart pins the 3 product images in `values.yaml` **by digest** (#643 step 3):
+`api.image` (issassist-api), `webGUI.image` (issassist-webgui), `tsmAgent.image`
+(issassist-tsm-agent), plus `tsmAgent.restoreTests.image`, as
+`ghcr.io/isstech/<name>:<build tag>@sha256:<digest>`. A tag alone is refused by
+`issassist.productImage`. `tsmAgent.image` is repeated in `issassist.shippedAgentImage`
+(Helm hides values.yaml from templates); bump both together, and look digests up with
+`docker buildx imagetools inspect`. It also bundles supporting images (postgres:17 x2,
 kubernetes-secret-generator, the `superset` subchart). There is **no `releases/` folder**
 in this repo today — if you need a BOM/version-tracking record, that mechanism does not
 exist yet and would need to be built, not assumed.
@@ -68,6 +72,20 @@ and the API's Role may get/update/patch exactly that Secret by name. The API acc
 key only for the host in `imageCredentials.managedRegistry` (default
 `registry.isstech.io`, passed as `IA_REGISTRY_CREDENTIAL_REGISTRY`); the chart refuses to
 render a value that is not hostname[:port].
+
+`imageCredentials.imageRegistry` (default `ghcr.io`, #643 step 3) is where IssTech's own
+images are pulled from. `issassist.productImage` moves only references that start with
+exactly `ghcr.io/isstech/` to `<imageRegistry>/isstech/…` (digest kept); a customer
+mirror or any other reference is never rewritten. Every product image goes through that
+helper, including the restore-test image handed to the agent and `IA_API_IMAGE` /
+`IA_RESTORE_TEST_IMAGE` handed to the API. The pull Secret follows the host: when
+`imageRegistry` equals `managedRegistry`, `issassist.imagePullSecrets` lists
+`isstech-managed-pull` first and restore tests pull with it (an explicit
+`tsmAgent.restoreTests.imagePullSecret` still wins); otherwise the order is as before,
+own Secret first (K3). `restore-tests.yaml` renders only the chart's own
+`isstech-repository-auth` there, never the managed Secret. Do not rewrite public images
+pulled without a Secret (the Kasten probe) or Bob's images (the admission policy compares
+exact references). `scripts/check_image_registry_render.sh`.
 
 The Secret is **not** a release object. A pre-install/pre-upgrade hook creates it, empty,
 only when `lookup` finds none (delete policy `hook-failed` only, never the default
