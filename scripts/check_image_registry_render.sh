@@ -143,6 +143,8 @@ for v in "https://registry.isstech.io" "registry.isstech.io/isstech" "Registry.I
 done
 refused "imageRegistry '' refused" 'imageCredentials.imageRegistry must be a registry hostname[:port]' -- \
   --set-string imageCredentials.imageRegistry=
+refused "managedRegistry ghcr.io refused (the own credential's host)" \
+  'imageCredentials.managedRegistry must be IssTech' -- --set imageCredentials.managedRegistry=ghcr.io
 refused "$ISS with managedByIssTech: false refused (nothing else can log in there)" \
   'imageCredentials.imageRegistry is the managed registry' -- "${on[@]}" --set imageCredentials.managedByIssTech=false
 

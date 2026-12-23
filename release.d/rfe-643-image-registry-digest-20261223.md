@@ -23,6 +23,12 @@ date: 2026/12/23
     renders no copy of `isstech-repository-auth` there. This needs
     `imageCredentials.managedByIssTech: true` (the render stops otherwise).
     `tsmAgent.restoreTests.imagePullSecret`, when you set it, still wins.
+    **With `clusterScoped.create: false` you create `sp-restore-tests` yourself, and the
+    chart does not put `isstech-managed-pull` there: keep `imageRegistry: ghcr.io`, or set
+    `tsmAgent.restoreTests.imagePullSecret` to a Secret there that can log in to the
+    managed registry.**
+  - `imageCredentials.managedRegistry: ghcr.io` is now refused: the managed key is only
+    ever for IssTech's registry, never for the host your own credential is for.
   - With `imageRegistry: ghcr.io` (the default) nothing changes: your own pull Secret
     (`imageCredentials.existingSecret` or `isstech-repository-auth`) comes first and the
     managed one second, as before.

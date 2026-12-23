@@ -56,6 +56,11 @@ to "" is refused.
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*(:[0-9]{1,5})?$" $registry) -}}
 {{- fail "imageCredentials.managedRegistry must be a registry hostname[:port] in lowercase, e.g. registry.isstech.io (no scheme, no path)" -}}
 {{- end -}}
+{{- /* GitHub's registry is where the installation's own credential works: a managed key
+       for it would be listed before that credential (#643 step 3, security review L2). */ -}}
+{{- if eq $registry "ghcr.io" -}}
+{{- fail "imageCredentials.managedRegistry must be IssTech's registry (registry.isstech.io), not ghcr.io: on ghcr.io your own pull Secret is the login" -}}
+{{- end -}}
 {{- $registry -}}
 {{- end }}
 
