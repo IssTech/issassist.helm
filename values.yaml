@@ -349,7 +349,7 @@ api:
   # is refused. The tag in front of the digest names the build; the digest is what is
   # pulled. Your own mirror is used as given; only ghcr.io/isstech/... is moved to
   # imageCredentials.imageRegistry.
-  image: 'ghcr.io/isstech/issassist-api:1.5.0-695@sha256:5cef90725d314b5380f70229befc2d63631d4bc318d116818a859f03b7c5d209'
+  image: 'ghcr.io/isstech/issassist-api:1.6.0-734@sha256:cc322c0b39eac99856785b9bcf5583acd41e81d437e4ecbebc2fc9447adebd23'
   # The proxies whose X-Forwarded-For / -Proto headers the API trusts, as a
   # comma-separated list of IP addresses or CIDRs: the ingress controller's pod CIDR or
   # addresses. Empty (default) trusts none, so logs and the audit trail show the
@@ -412,7 +412,7 @@ api:
     # nodePort: 30000
 
   postgres:
-    image: 'postgres:17'
+    image: 'postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57'
     storageClass: ~
     volumeSize: "10Gi"
     # Reachable only inside the cluster (ClusterIP) since 1.5.0. NodePort opens
@@ -501,7 +501,7 @@ webGUI:
   # is refused. The tag in front of the digest names the build; the digest is what is
   # pulled. Your own mirror is used as given; only ghcr.io/isstech/... is moved to
   # imageCredentials.imageRegistry.
-  image: 'ghcr.io/isstech/issassist-webgui:1.5.0-537@sha256:e08b1ea4d56912bc2990a4b777a11817bd88d4cf59797114f1a5c6de17208587'
+  image: 'ghcr.io/isstech/issassist-webgui:1.6.0-576@sha256:08b2cf87f1e52bee811e27936f0970f274bddbbb3770039496f9305250478073'
 
   service:
     # Can be "ClusterIP", "NodePort" or "LoadBalancer".
@@ -517,7 +517,7 @@ tsmAgent:
   # is refused. The tag in front of the digest names the build (the agent's images carry only sha-<commit>); the digest is what is
   # pulled. Your own mirror is used as given; only ghcr.io/isstech/... is moved to
   # imageCredentials.imageRegistry.
-  image: 'ghcr.io/isstech/issassist-tsm-agent:sha-339a71406c1bb83adcf14a5291e5c113152f8b0e@sha256:09a3c80b4ed673b58702b572b3572c8c33e74e1b3bd3de0c8a69bfd385c599e6'
+  image: 'ghcr.io/isstech/issassist-tsm-agent:1.6.0-231@sha256:ed355e5ea1da8aac0eb4ba12797d37d86df9c1405950c55aedf0f3e3284a2e65'
 
   sync:
     # These two syncs are jobs inside IssAssist now, scheduled under
@@ -648,7 +648,7 @@ tsmAgent:
       extraDirectorySize: "4KiB"
 
   postgres:
-    image: 'postgres:17'
+    image: 'postgres:17.12@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57'
     storageClass: ~
     volumeSize: "20Gi"
     service:

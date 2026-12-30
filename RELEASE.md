@@ -10,7 +10,7 @@ in `docs/projects/<date>-<slug>.md`, linked from the entry.
 
 ---
 
-## 1.6.0 — in development
+## 1.6.0 — 2027/01/01
 
 ### The chart is checked on every pull request: lint, render checks and Kubernetes schema validation (IA-0046, #366)
 
