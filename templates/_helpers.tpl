@@ -589,7 +589,7 @@ templates the chart's values.yaml, so the reference is repeated here for
 issassist.agentImageReleaseWarning. Change both together.
 */}}
 {{- define "issassist.shippedAgentImage" -}}
-ghcr.io/isstech/issassist-tsm-agent:sha-339a71406c1bb83adcf14a5291e5c113152f8b0e@sha256:09a3c80b4ed673b58702b572b3572c8c33e74e1b3bd3de0c8a69bfd385c599e6
+ghcr.io/isstech/issassist-tsm-agent:1.6.0-231@sha256:ed355e5ea1da8aac0eb4ba12797d37d86df9c1405950c55aedf0f3e3284a2e65
 {{- end }}
 
 {{/*
@@ -598,7 +598,7 @@ release (appVersion; a "-<build>" suffix is ignored). tsmAgent.grpc.allowedClien
 takes effect only with the agent image of the same release. Images are pinned by
 digest (#643 step 3), so the tag is read in front of the digest (`name:tag@sha256:…`).
 The image this chart ships (issassist.shippedAgentImage) is of its release by definition,
-whatever its tag says (the agent's images carry only a sha-<commit> tag). A digest
+whatever its tag says (agent images before 1.6.0 carry only a sha-<commit> tag). A digest
 without a tag cannot be checked, and warns. Empty when the agent or TLS is off.
 */}}
 {{- define "issassist.agentImageReleaseWarning" -}}
