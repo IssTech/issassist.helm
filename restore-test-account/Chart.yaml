@@ -14,5 +14,5 @@ maintainers:
 type: application
 # Kept equal to ../Chart.yaml (scripts/check_restore_test_account_render.sh): the account
 # this chart makes is the one that version of IssAssist checks for.
-version: 1.5.0
-appVersion: "1.5.0"
+version: 1.6.0
+appVersion: "1.6.0"
