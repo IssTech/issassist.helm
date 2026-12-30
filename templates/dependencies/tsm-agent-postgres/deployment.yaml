@@ -4,6 +4,12 @@ metadata:
   name: tsm-agent-postgres
 spec:
   replicas: 1
+  # Recreate (#682): one Postgres pod on a ReadWriteOnce claim. RollingUpdate starts the
+  # new pod before the old one stops: on another node it stays Pending on Multi-Attach
+  # and the upgrade hangs; on the same node two postmasters open one data directory.
+  # Recreate stops the database for a moment on every rollout, by design.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: postgres
@@ -29,9 +35,19 @@ spec:
           args:
             - "-c"
             - |
-              cp -R /etc/postgresql/_certs /etc/postgresql/certs && \
+              {{- /* The server's TLS key is created 0600 (umask 077, in a subshell so
+                     Postgres keeps its own umask) and never passes through 0644/0755:
+                     the old `cp -R` + `chmod -R 755` ran before `chmod 600` (#682).
+                     Only the two files postgresql.conf reads are copied, as regular
+                     files rather than the Secret volume's ..data symlinks. The script
+                     runs as root; chown hands both to postgres, which Postgres
+                     requires of a 0600 key. check_postgres_key_mode_render.sh runs
+                     these lines. */}}
+              mkdir -p /etc/postgresql/certs && \
+              (umask 077 && cp /etc/postgresql/_certs/tls.key /etc/postgresql/certs/tls.key) && \
+              cp /etc/postgresql/_certs/tls.crt /etc/postgresql/certs/tls.crt && \
               chown -R postgres:postgres /etc/postgresql/certs && \
-              chmod -R 755 /etc/postgresql/certs && \
+              chmod 755 /etc/postgresql/certs /etc/postgresql/certs/tls.crt && \
               chmod 600 /etc/postgresql/certs/tls.key && \
               /usr/local/bin/docker-entrypoint.sh \
                 -c config_file=/etc/postgresql/postgresql.conf

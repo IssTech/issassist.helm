@@ -1,0 +1,39 @@
+{{- if .Values.tsmAgent.enabled }}
+{{- /*
+  Who may reach the agent's gRPC port (#642).
+
+  Only the API's pods in this namespace, and the old sync CronJobs' pods when
+  tsmAgent.sync.useCronJobs is on (only possible with TLS off). Nothing else calls
+  the agent: restore tests are pods the agent starts and talks to through the
+  Kubernetes API, and the liveness probe runs inside the agent's own container.
+
+  Rendered whatever tsmAgent.grpc.tls.enabled says: on a development install with
+  TLS off this is the only control left. A NetworkPolicy only, never a change to
+  Cilium itself (decided 2026/10/29).
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tsm-agent-ingress
+  labels:
+    app.kubernetes.io/name: tsm-agent
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: tsm-agent
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: api
+        {{- if .Values.tsmAgent.sync.useCronJobs }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: tsm-agent-sync
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 50051
+{{- end }}

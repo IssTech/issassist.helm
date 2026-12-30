@@ -16,11 +16,11 @@ spec:
       dnsPolicy: ClusterFirst
       restartPolicy: Always
       imagePullSecrets:
-        - name: isstech-repository-auth
+        {{- include "issassist.imagePullSecrets" . | nindent 8 }}
 
       containers:
         - name: webgui
-          image: {{ .Values.webGUI.image }}
+          image: {{ include "issassist.productImage" (list . "webGUI.image" .Values.webGUI.image) | quote }}
           imagePullPolicy: Always
           ports:
             - containerPort: 8000
@@ -37,12 +37,7 @@ spec:
             - name: messaging
               mountPath: "/config/tsm-agent-messaging.crt"
               subPath: "tls.crt"
-            #- name: static-files
-            #  mountPath: "/usr/share/nginx/html"
       volumes:
-        #- name: static-files
-        #  persistentVolumeClaim:
-        #    claimName: webgui-static-files
         - name: messaging
           secret:
             secretName: messaging-cert

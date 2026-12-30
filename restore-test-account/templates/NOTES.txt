@@ -1,0 +1,18 @@
+{{- $rt := ((.Values.kastenConnector | default dict).restoreTests | default dict) }}
+{{- $sa := $rt.serviceAccountName | default "issassist-restore-test" | toString }}
+{{- if eq (toString $rt.enabled) "true" }}
+The IssAssist restore-test account is installed in namespace {{ .Release.Namespace }}.
+Nothing else of IssAssist runs here.
+
+1. Read the token (it stays on your screen):
+
+     kubectl -n {{ .Release.Namespace }} get secret {{ $sa }}-token \
+       -o jsonpath='{.data.token}' | base64 -d
+
+2. In IssAssist: Kasten -> Restore tests -> Set up -> Paste key, with restore-test
+   namespace {{ $rt.namespace | default "issassist-restore-test" }}.
+3. Exclude that namespace from every Kasten policy, and add the applications that may be
+   restore-tested to the cluster's allow-list in IssAssist (empty: none).
+{{- else }}
+kastenConnector.restoreTests.enabled is not true: nothing was installed.
+{{- end }}

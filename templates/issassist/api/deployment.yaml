@@ -1,27 +1,96 @@
 {{ if .Values.api.enabled }}
+{{- $llmTls := include "issassist.llmClientTls" . | fromJson }}
+{{- $rtAuto := include "issassist.restoreTestAutoRegister" . | fromJson }}
+{{- $fsGroup := include "issassist.apiFsGroup" . }}
+{{- $pkg := include "issassist.supportPackages" . | fromJson }}
+{{- $grpcTls := eq (include "issassist.agentGrpcTls" .) "true" }}
+{{- /* The CA bundle for the public-URL self-check (IA-0007 #372). Defaulted here, not
+     only in values.yaml: an upgrade with --reuse-values keeps the old release's values,
+     which have no api.publicUrlCheck at all. */}}
+{{- $selfCheckCa := ((.Values.api | default dict).publicUrlCheck | default dict).caBundleSecret | default dict }}
+{{- $selfCheckCaName := ($selfCheckCa.name | default "" | toString | trim) }}
+{{- $selfCheckCaKey := ($selfCheckCa.key | default "ca.crt" | toString | trim) | default "ca.crt" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: api
 spec:
   replicas: {{ .Values.api.replicas }}
+  {{- if and $pkg.enabled $pkg.create (eq $pkg.accessMode "ReadWriteOnce") }}
+  # Recreate (support.packages.accessMode ReadWriteOnce): the default RollingUpdate
+  # starts the new pod while the old one still holds the RWO volume, and the rollout
+  # never finishes. Only then, so every other install renders as before.
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: api
   template:
     metadata:
+      annotations:
+        # Restart on a change to logging.*: env is read once, at start.
+        checksum/logging: {{ include (print $.Template.BasePath "/issassist/logging-configmap.yaml") . | sha256sum }}
+        # Restart on a change to aiAnalysis.* / global.darkSite: env is read once, at start.
+        checksum/ai-analysis: {{ include (print $.Template.BasePath "/issassist/api/ai-analysis-configmap.yaml") . | sha256sum }}
+        # Restart on a change to api.avepoint.allowedHosts: env is read once, at start.
+        checksum/avepoint: {{ include (print $.Template.BasePath "/issassist/api/avepoint-configmap.yaml") . | sha256sum }}
+        # Restart on a change to tsmAgent.grpc.tls.enabled (#642): config.toml is a
+        # subPath mount. The agent carries the same annotation, so one `helm upgrade`
+        # rolls both sides.
+        checksum/agent-grpc-tls: {{ printf "agent-grpc-tls=%v" $grpcTls | sha256sum }}
+        {{- if $rtAuto.secretName }}
+        # Restart on a change to restoreTests.autoRegisterCluster or the ServiceAccount:
+        # the key is registered at start. Only with autoRegister on, so an installation
+        # without it renders as before.
+        checksum/kasten-rt-auto-register: {{ $rtAuto | toJson | sha256sum }}
+        {{- end }}
       labels:
        app.kubernetes.io/name: api
     spec:
+      serviceAccountName: api
       dnsPolicy: ClusterFirst
       restartPolicy: Always
+      {{- /* The same group, and the same reason, for the restore-test token
+             (restore-test-key below, kastenConnector.restoreTests.autoRegister, 2026/11/30):
+             issassist.apiFsGroup. The LLM comment below is kept word for word so
+             an installation with only clientTls renders exactly as before. */}}
+      {{- if $fsGroup }}
+      {{- if $llmTls.secretName }}
+      # The LLM client key (llm-client-tls below) is mounted 0440 and owned by this
+      # group, which Kubernetes adds to the container's groups: the API reads it, any
+      # other uid cannot (2026/11/27). Only with clientTls set, so an installation
+      # without it renders as before (an OpenShift SCC may refuse a fixed fsGroup).
+      {{- else if $rtAuto.secretName }}
+      # The restore-test token (restore-test-key below, autoRegister) is mounted 0440 and
+      # owned by this group, which Kubernetes adds to the container's groups: the API
+      # reads it, any other uid cannot. Only with autoRegister on.
+      {{- else }}
+      # The support package volume (support-packages below, support.packages) is
+      # written by the API's user; this group makes it writable where the volume type
+      # applies fsGroup. Only with support.packages on.
+      {{- end }}
+      securityContext:
+        fsGroup: {{ $fsGroup }}
+        {{- if $pkg.enabled }}
+        # Re-own the support package volume only when its root is not already this
+        # group: without this, every API start walks every file of up to 20+ GB.
+        fsGroupChangePolicy: OnRootMismatch
+        {{- end }}
+      {{- end }}
       imagePullSecrets:
-        - name: isstech-repository-auth
+        {{- include "issassist.imagePullSecrets" . | nindent 8 }}
 
       containers:
         - name: api
-          image: {{ .Values.api.image }}
+          image: {{ include "issassist.productImage" (list . "api.image" .Values.api.image) | quote }}
           imagePullPolicy: Always
+          # api.securityContext (isstech-issues#682). With the root filesystem read-only,
+          # the API writes only to the volumes below: /app/data (the start script's
+          # certificate copies), /tmp (TMPDIR) and, with support.packages, the package
+          # volume.
+          securityContext:
+            {{- include "issassist.apiSecurityContext" . | nindent 12 }}
           ports:
             - containerPort: 8000
           command:
@@ -29,25 +98,207 @@ spec:
           args:
             - "-c"
             - |
-              mkdir /app/data/cert
-              cp /mnt/certs/tls.key /app/data/cert/api.key && \
+              {{- /* The private key is created 0600 (umask 077, in a subshell so the API
+                     keeps its own umask) and never passes through 0644/0755: the old
+                     `chmod 755 -R` ran before `chmod 600` (#682, helm#65 review I1).
+                     mkdir -p: /app/data is an emptyDir that outlives a container
+                     restart. check_api_security_context_render.sh runs these lines. */}}
+              mkdir -p /app/data/cert
+              (umask 077 && cp /mnt/certs/tls.key /app/data/cert/api.key) && \
               cp /mnt/certs/tls.crt /app/data/cert/api.crt && \
               cp /mnt/issassist-ca.crt /app/data/cert/issassist-ca.crt && \
               chown -R issassist:issassist /app/data/cert && \
-              chmod 755 -R /app/data/cert && \
+              chmod 755 /app/data/cert /app/data/cert/api.crt /app/data/cert/issassist-ca.crt && \
               chmod 600 /app/data/cert/api.key && \
+              {{- if $pkg.enabled }}
+              mkdir -p /var/lib/issassist/support/packages /var/lib/issassist/support/tmp && \
+              {{- end }}
+              {{- if $grpcTls }}
+              {{- /* The API's certificate is its client certificate to the agent (#642). */}}
+              {{- include "issassist.certRenewalRestart" (dict "mounted" "/mnt/certs/tls.crt" "copy" "/app/data/cert/api.crt") | nindent 14 }}
+              {{- else }}
               /entrypoint.sh
+              {{- end }}
+          # The first start runs every database migration, which can take
+          # minutes. Without a startup probe the liveness probe killed the API
+          # mid-migration after 30 s, and each restart began again and threw
+          # away the only log of why. Liveness only starts once this succeeds:
+          # up to 10 minutes (60 x 10 s).
+          startupProbe:
+            httpGet:
+              port: 8000
+              path: "{{ .Values.global.basePath }}/api/v1/info/"
+            periodSeconds: 10
+            failureThreshold: 60
+            timeoutSeconds: 10
           livenessProbe:
             httpGet:
               port: 8000
               path: "{{ .Values.global.basePath }}/api/v1/info/"
             initialDelaySeconds: 30
             timeoutSeconds: 60
+          {{- with $pkg.resources }}
+          # support.packages.resources (#658, review L6): a package is built in memory and
+          # in TMPDIR, which is on the package volume, not the node's disk.
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          envFrom:
+            # IA_LOG_LEVEL, IA_LOG_FORMAT, IA_LOG_KEEP_DAYS, IA_LOG_STORE_FROM
+            - configMapRef:
+                name: issassist-logging
+            # IA_DARK_SITE, IA_AI_*: what AI analysis may use (#463)
+            - configMapRef:
+                name: issassist-ai-analysis
+            # IA_AVEPOINT_ALLOWED_HOSTS: where the AvePoint credential may go (#437)
+            - configMapRef:
+                name: issassist-avepoint
+            # IA_KASTEN_POD_LOGS_NAMESPACE: K10's namespace for support pod logs (#493);
+            # IA_KASTEN_RT_*, IA_KASTEN_YARA_*: Kasten restore tests (IA-0050, #539)
+            - configMapRef:
+                name: issassist-kasten
           env:
+            # Every log line names the pod and node it came from: replicas run
+            # on different nodes, and a network fault is often only one of them.
+            - name: IA_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: IA_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
             - name: IA_ROOT_PATH
               value: "{{ .Values.global.basePath }}/api"
+            {{- if $selfCheckCaName }}
+            # Extra CA trusted when saving the public API URL makes the API call itself
+            # there (api.publicUrlCheck.caBundleSecret, IA-0007 #372). A path, never the
+            # certificate itself.
+            - name: IA_SELF_CHECK_CA_BUNDLE
+              value: "/etc/issassist/self-check-ca/ca.crt"
+            {{- end }}
+            # The proxies whose X-Forwarded-* headers are trusted (IA-0036, security
+            # review H1). Empty (the default) trusts none: the API sees the proxy's own
+            # address, as it always effectively did. Never "*": that trusts a header the
+            # client writes. A non-list value or "*" stops the render.
+            {{- $fwd := (.Values.api | default dict).forwardedAllowIps | default "" | toString | trim }}
+            {{- if or (eq $fwd "*") (contains "*" $fwd) }}
+            {{- fail "api.forwardedAllowIps must list the ingress controller's addresses or CIDRs, never \"*\"" }}
+            {{- end }}
+            {{- /* Each entry an IPv4 or IPv6 address or CIDR; never an empty entry and never a
+                 /0, which trusts every address like "*" (re-review 1). */}}
+            {{- $v4 := "^(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}(/([1-9]|[12][0-9]|3[0-2]))?$" }}
+            {{- $v6 := "^([0-9A-Fa-f]{1,4}:){1,7}(:|:?[0-9A-Fa-f]{1,4}(:[0-9A-Fa-f]{1,4}){0,6}|:)?(/([1-9]|[1-9][0-9]|1[01][0-9]|12[0-8]))?$" }}
+            {{- if $fwd }}
+            {{- range $entry := splitList "," (replace " " "" $fwd) }}
+            {{- if not (or (regexMatch $v4 $entry) (and (contains ":" $entry) (regexMatch $v6 $entry))) }}
+            {{- fail "api.forwardedAllowIps must be a comma-separated list of IP addresses or CIDRs (no /0)" }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             - name: IA_FORWARDED_ALLOW_IPS
-              value: "*"
+              value: {{ replace " " "" $fwd | quote }}
+            # IssTech's Blueprint library online (IA-0033). Empty: the copy bundled in the
+            # image only. Only an https:// URL is used; anything else is ignored by the API.
+            - name: IA_KASTEN_BLUEPRINT_LIBRARY_URL
+              value: {{ ((((.Values.api | default dict).kasten | default dict).blueprintLibrary | default dict).url | default "") | quote }}
+            # Whether logs may be sent to IssTech support at all. The administrator's
+            # switch under Reporting decides whether they are; this only removes the
+            # possibility.
+            - name: IA_SUPPORT_SEND
+              # Fails closed: only `true` (or leaving the key out, for an upgrade
+              # from a chart without it) renders "true". "False", "off" or a typo
+              # renders "false".
+              {{- $send := (.Values.support | default dict).send }}
+              value: {{ ternary "true" "false" (or (kindIs "invalid" $send) (eq ($send | toString) "true")) | quote }}
+            {{- if $pkg.enabled }}
+            # Support packages (support.packages, #658): where they are kept, how long,
+            # and the only hosts a part may be uploaded to (empty: Send is refused).
+            - name: IA_SUPPORT_PACKAGE_DIR
+              value: "/var/lib/issassist/support/packages"
+            - name: IA_SUPPORT_PACKAGE_STORAGE_HOSTS
+              value: {{ $pkg.hosts | quote }}
+            {{- range $k, $env := dict "keepDays" "IA_SUPPORT_PACKAGE_KEEP_DAYS" "maxCount" "IA_SUPPORT_PACKAGE_MAX_COUNT" "maxGb" "IA_SUPPORT_PACKAGE_MAX_GB" }}
+            {{- with (index $pkg $k) }}
+            - name: {{ $env }}
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            # Temporary files (a sub-zip being built) on the package volume, not the
+            # node's disk (review L6).
+            - name: TMPDIR
+              value: "/var/lib/issassist/support/tmp"
+            {{- end }}
+            # The images this installation runs, as pulled (#643 step 4): the API reports
+            # only where each comes from to the IssTech Dashboard, never a tag or digest.
+            - name: IA_API_IMAGE
+              value: {{ include "issassist.productImage" (list . "api.image" .Values.api.image) | quote }}
+            {{- if .Values.tsmAgent.enabled }}
+            - name: IA_RESTORE_TEST_IMAGE
+              value: {{ include "issassist.restoreTestImage" . | quote }}
+            {{- end }}
+            # The pull Secret IssTech manages (imageCredentials.managedByIssTech, #643
+            # step 2): whether the API asks the Dashboard for the key, the Secret it
+            # writes the key to, and the namespaces that Secret is in. The API may get,
+            # update and patch exactly that Secret there (templates/managed-pull.yaml).
+            {{- $managedPull := include "issassist.managedPullSecret" . }}
+            - name: IA_REGISTRY_CREDENTIAL_MANAGED
+              value: {{ ternary "true" "false" (not (empty $managedPull)) | quote }}
+            {{- if $managedPull }}
+            - name: IA_REGISTRY_CREDENTIAL_SECRET
+              value: {{ $managedPull | quote }}
+            - name: IA_REGISTRY_CREDENTIAL_NAMESPACES
+              value: {{ ternary (printf "%s,sp-restore-tests" .Release.Namespace) .Release.Namespace (not (empty (include "issassist.managedPullInRestoreTests" .))) | quote }}
+            # The only registry a delivered key is accepted for; any other is refused.
+            - name: IA_REGISTRY_CREDENTIAL_REGISTRY
+              value: {{ include "issassist.managedRegistry" . | quote }}
+            # Time limits for writing the key (imageCredentials.managedTimeouts).
+            - name: IA_REGISTRY_CREDENTIAL_REQUEST_TIMEOUT
+              value: {{ include "issassist.managedTimeout" (list . "requestSeconds" "30" 600) | quote }}
+            - name: IA_REGISTRY_CREDENTIAL_INSTALL_TIMEOUT
+              value: {{ include "issassist.managedTimeout" (list . "installSeconds" "210" 3600) | quote }}
+            {{- end }}
+            # Whether IssAssist Preview (the 2.0 features) may be turned on at all.
+            # The operator's switch under Settings → IssAssist decides whether it is.
+            - name: IA_PREVIEW_ALLOWED
+              # Fails closed: only `allowed: true`, or leaving the key out for an
+              # upgrade from a chart without it, renders "true". `preview: false`
+              # (the shorthand, not a map) renders "false". Reading `.allowed`
+              # through `default dict` would have turned `false` into an empty map
+              # and rendered "true" (security review 2026/10/29).
+              {{- $previewBlock := (.Values.global | default dict).preview }}
+              {{- $previewOk := kindIs "invalid" $previewBlock }}
+              {{- if kindIs "map" $previewBlock }}
+              {{- $allowed := $previewBlock.allowed }}
+              {{- $previewOk = or (kindIs "invalid" $allowed) (eq ($allowed | toString) "true") }}
+              {{- end }}
+              value: {{ ternary "true" "false" $previewOk | quote }}
+{{- $dashboardUrl := include "issassist.issTechConnectUrl" . }}
+{{- if $dashboardUrl }}
+            # Connection to IssTech's dashboard (IA-0084: on by default). Absent
+            # entirely with `url: ""` or on a Dark Site, so the application never
+            # registers the reporting job.
+            - name: IA_DASHBOARD_URL
+              value: {{ $dashboardUrl | quote }}
+            - name: IA_DASHBOARD_ACTIVATION_CODE
+              valueFrom:
+                secretKeyRef:
+                  name: api-isstech-connect
+                  key: "activation-code"
+            # Encrypts the enrolment credential at rest. Generated once and kept
+            # across upgrades; rotating it forces re-enrolment.
+            - name: IA_DASHBOARD_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: api-isstech-connect
+                  key: "secret-key"
+{{- if (.Values.api.issTechConnect | default dict).caCertPath }}
+            # Dark Site behind a TLS-inspecting proxy. Verification stays on; the
+            # proxy's CA is trusted instead.
+            - name: IA_DASHBOARD_CA_CERT_PATH
+              value: {{ .Values.api.issTechConnect.caCertPath | quote }}
+{{- end }}
+{{- end }}
             - name: IA_DATABASE_USERNAME
               valueFrom:
                 secretKeyRef:
@@ -89,6 +340,66 @@ spec:
                 secretKeyRef:
                   name: api-jwt-secret-key
                   key: "jwt-secret-key"
+            - name: IA_AVEPOINT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: api-avepoint-secret-key
+                  key: "avepoint-secret-key"
+            # Encrypts the Kasten restore-test keys (IA-0050).
+            - name: IA_KASTEN_RT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: api-kasten-rt-secret-key
+                  key: "kasten-rt-secret-key"
+            # Encrypts the Kasten connector tokens at rest (#603 P1).
+            - name: IA_KASTEN_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: api-kasten-secret-key
+                  key: "kasten-secret-key"
+            - name: IA_REPORTING_SALT
+              valueFrom:
+                secretKeyRef:
+                  name: api-reporting-salt
+                  key: "reporting-salt"
+            # Encrypts provider keys entered in the web GUI (#463 slice 1b).
+            - name: IA_AI_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: api-ai-secret-key
+                  key: "ai-secret-key"
+            # AI provider keys (#463) set through Helm: the Secret the operator names
+            # (existingSecret), or the one the chart renders from apiKey (slice 1b).
+            # Optional, so the pod starts without one; the key can then be entered in
+            # the web GUI instead. A key here always wins over the web GUI's.
+            # Never Bob's: Bob runs in its own pod per run, and the API pod must
+            # never hold the Bob key (decided 2026/11/01).
+            {{- /* A fixed list, as in the ConfigMap: a key under any other name (BOB,
+                   evil) is ignored, and bob is not on it. */}}
+            {{- $aiProviders := (.Values.aiAnalysis | default dict).providers | default dict }}
+            {{- range $id := list "local" "claude" "gemini" "copilot" }}
+            {{- $p := get $aiProviders $id }}
+            {{- $secret := include "issassist.aiKeySecretName" (dict "id" $id "p" $p) }}
+            {{- if $secret }}
+            - name: IA_AI_{{ upper $id }}_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret | quote }}
+                  key: "api-key"
+                  optional: true
+            {{- end }}
+            {{- end }}
+            {{- if $llmTls.secretName }}
+            # The local AI provider's client certificate and the CA its server is checked
+            # against (mutual TLS, aiAnalysis.providers.local.clientTls). Paths only: the
+            # files are the read-only mount below, in this pod and no other.
+            - name: IA_AI_LOCAL_CA
+              value: "/etc/issassist-llm-client/ca.crt"
+            - name: IA_AI_LOCAL_CERT
+              value: "/etc/issassist-llm-client/tls.crt"
+            - name: IA_AI_LOCAL_KEY
+              value: "/etc/issassist-llm-client/tls.key"
+            {{- end }}
             {{if .Values.global.mail.smtpHost }}
             - name: IA_SMTP_HOST
               value: {{ .Values.global.mail.smtpHost | quote }}
@@ -122,6 +433,17 @@ spec:
             - name: IA_CORS_ALLOWED_ORIGINS
               value: '"{{- template "webGUIOrigin" . }}"'
           volumeMounts:
+            # The image's data directory, writable with a read-only root filesystem
+            # (#682): the start script copies the certificates into /app/data/cert. The
+            # image declares it a VOLUME, which a container runtime may or may not turn
+            # into a writable directory; this makes it one everywhere. Before
+            # config.toml, which is mounted inside it.
+            - name: api-data
+              mountPath: "/app/data"
+            # TMPDIR (#682): the Kasten client's CA file and spooled bundle parts that
+            # outgrow memory. With support.packages TMPDIR is on the package volume.
+            - name: api-tmp
+              mountPath: "/tmp"
             - name: api-config
               mountPath: "/app/data/config.toml"
               subPath: "config.toml"
@@ -130,7 +452,40 @@ spec:
             - name: issassist-ca-cert
               mountPath: "/mnt/issassist-ca.crt"
               subPath: "tls.crt"
+            {{- if $llmTls.secretName }}
+            - name: llm-client-tls
+              mountPath: "/etc/issassist-llm-client"
+              readOnly: true
+            {{- end }}
+            {{- if $rtAuto.secretName }}
+            # The restore-test ServiceAccount's token and its cluster's CA
+            # (kastenConnector.restoreTests.autoRegister). The paths reach the API through
+            # the issassist-kasten ConfigMap; the API registers the key for this cluster.
+            - name: restore-test-key
+              mountPath: "/etc/issassist-restore-test-key"
+              readOnly: true
+            {{- end }}
+            {{- if $selfCheckCaName }}
+            - name: self-check-ca
+              mountPath: "/etc/issassist/self-check-ca"
+              readOnly: true
+            {{- end }}
+            {{- if $pkg.enabled }}
+            - name: support-packages
+              mountPath: "/var/lib/issassist/support"
+            {{- end }}
       volumes:
+        # In memory, so the copy of the API's private key never lands on the node's
+        # disk (it was in the container's writable layer before #682). Only the three
+        # certificate files are written here: a few KB.
+        - name: api-data
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+        # On the node's disk like the writable layer it replaces, and unbounded like it:
+        # a size limit here would evict the pod in the middle of a download.
+        - name: api-tmp
+          emptyDir: {}
         - name: api-config
           configMap:
             name: api-config
@@ -155,4 +510,58 @@ spec:
         - name: smtp-auth
           secret:
             secretName: smtp-auth
+        {{- if $llmTls.secretName }}
+        # Only the two keys the API reads, and only the CA's public certificate from the
+        # ConfigMap. 0440 with the pod's fsGroup above: root and that group only. Was 0444
+        # (readable by every uid) until 2026/11/27.
+        - name: llm-client-tls
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret:
+                  name: {{ $llmTls.secretName | quote }}
+                  items:
+                    - key: tls.crt
+                      path: tls.crt
+                    - key: tls.key
+                      path: tls.key
+              - configMap:
+                  name: {{ $llmTls.caConfigMap | quote }}
+                  items:
+                    - key: {{ $llmTls.caKey | quote }}
+                      path: ca.crt
+        {{- end }}
+        {{- if $rtAuto.secretName }}
+        # Only `token` and `ca.crt`, never the Secret's `namespace` key or anything added
+        # later. 0440 with the pod's fsGroup above: root and that group only. Not
+        # optional: the pod waits for the token controller to fill the Secret rather than
+        # starting without the key.
+        - name: restore-test-key
+          secret:
+            secretName: {{ $rtAuto.secretName | quote }}
+            defaultMode: 0440
+            items:
+              - key: token
+                path: token
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
+        {{- if $selfCheckCaName }}
+        # Only the one key, as ca.crt. A CA certificate is public, so 0444. Optional, so a
+        # mistyped name cannot keep the API from starting; the file is then missing and
+        # saving the public API URL is refused with "cannot be read" -- never skipped.
+        - name: self-check-ca
+          secret:
+            secretName: {{ $selfCheckCaName | quote }}
+            optional: true
+            defaultMode: 0444
+            items:
+              - key: {{ $selfCheckCaKey | quote }}
+                path: ca.crt
+        {{- end }}
+        {{- if $pkg.enabled }}
+        - name: support-packages
+          persistentVolumeClaim:
+            claimName: {{ $pkg.claim | quote }}
+        {{- end }}
 {{ end }}

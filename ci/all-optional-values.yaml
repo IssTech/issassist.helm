@@ -1,0 +1,54 @@
+# Render set used by .github/workflows/chart.yml (IA-0046). Not an install file.
+# Every optional component switched on, so kubeconform sees every template that
+# the defaults leave out. Image references are placeholders that are never pulled.
+superset:
+  enabled: true
+pgAdmin:
+  enabled: true
+  ingress:
+    enabled: true
+kastenConnector:
+  enabled: true
+  inventory: true
+  podLogs:
+    enabled: true
+  restoreTests:
+    enabled: true
+    createNamespace: true
+    autoRegister: true
+    image: ghcr.io/isstech/issassist-restore-scanner@sha256:0000000000000000000000000000000000000000000000000000000000000009
+  yara:
+    enabled: true
+api:
+  postgres:
+    readonlyRole:
+      enabled: true
+  avepointRunCheck:
+    enabled: true
+aiAnalysis:
+  debugWizard:
+    enabled: true
+  providers:
+    local:
+      priceInEurPerMtok: "0.10"
+      priceOutEurPerMtok: "0.10"
+      clientTls:
+        secretName: issassist-staging-to-ollama
+        caConfigMap: isstech-ca-bundle
+        caKey: isstech-gpu-ca.crt
+      # Priced and capped (D5 = C), and ending on a date (D2 = B, 2026/11/27). The date
+      # cannot live in this file: it expires by design (at most 92 days ahead), so the
+      # workflow and the render scripts pass one 30 days from today with --set-string.
+      dailyCap: 1.5
+      dailyCapMax: 5
+      ownInfrastructure: true
+    bob:
+      allowed: true
+      image: ghcr.io/isstech/issassist-bob-runner@sha256:0000000000000000000000000000000000000000000000000000000000000007
+      keyproxyImage: ghcr.io/isstech/issassist-bob-keyproxy@sha256:0000000000000000000000000000000000000000000000000000000000000008
+      existingSecret: issassist-ai-bob-key
+support:
+  packages:
+    enabled: true
+    storageClass: ci-rwx
+    keepDays: "7"

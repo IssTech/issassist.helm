@@ -1,3 +1,5 @@
+{{- /* Rendered only when pgAdmin is on (#686); checked by scripts/check_pgadmin_gating_render.sh. */}}
+{{- if .Values.pgAdmin.enabled }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -57,3 +59,4 @@ data:
             }
         }
     }
+{{- end }}

@@ -40,6 +40,18 @@ global:
     fromEmailAddress: ""
     fromName: ""
 
+  # IssAssist Preview: the IssAssist 2.0 features, unverified (IA-0018).
+  preview:
+    # true: an operator may turn Preview on under Settings → IssAssist, after
+    # acknowledging a warning; it is off until they do, on every installation.
+    # false: Preview is locked off and the switch is shown locked. For a site
+    # that must not run unverified features. A value other than true locks it.
+    allowed: true
+
+  # Dark Site: only AI providers inside this cluster may be used (#463). Fails
+  # closed: anything but false (or leaving it out on an upgrade) is dark.
+  darkSite: false
+
   # Lifetimes of internal certificates
   certDuration: 8760h  # 1 year
   caCertDuration: 87600h  # 10 years
@@ -62,9 +74,335 @@ global:
       # Issuer or ClusterIssuer name.
       issuer: ""
 
+# AI analysis of Storage Protect alerts (#463, IssAssist 2.0, behind Preview).
+# The site decides what is possible here; the operator switches providers on
+# under Settings → Configuration → AI analysis. A provider runs only when both
+# say yes. Keys are never in this file: name an existing Secret, created by the
+# operator, e.g.
+#   kubectl create secret generic issassist-ai-anthropic --from-literal=api-key=…
+# Only https endpoints are accepted; there is no switch for plain HTTP.
+aiAnalysis:
+  # The ceiling on all providers priced in EUR together, per UTC day. Each provider
+  # also has its own cap below (dailyCap / dailyCapMax).
+  maxDailyCapEur: 20
+  # Analyses running at once.
+  maxConcurrent: 2
+  # The AI debug wizard (Settings > Configuration > AI analysis > Debug wizard):
+  # walks one alert through every step to the provider and back, and shows real
+  # names next to their stand-ins. For a test installation only; off everywhere
+  # else. Only `true` turns it on. It can also be set with kubectl in the
+  # issassist-ai-analysis ConfigMap (IA_AI_DEBUG_WIZARD), until the next upgrade.
+  debugWizard:
+    enabled: false
+  # Provider keys (slice 1b): set one here at install, or later in the web GUI
+  # (Settings > Configuration > AI analysis). A key set here always wins, and the
+  # web GUI then shows it as "Set by the installation" and cannot change it.
+  #   existingSecret: a Secret you created, key "api-key" (preferred), or
+  #   apiKey: the key itself; the chart renders the Secret. Helm keeps this value
+  #     in plaintext in the release (`helm get values`), so prefer existingSecret.
+  #     When both are set, apiKey is used.
+  # Each provider's daily cap is in its own unit (EUR, or bobcoins for IBM Bob):
+  #   dailyCap: the default, until an operator sets another in Settings > AI analysis;
+  #   dailyCapMax: the highest an operator may set. 0 means nothing may be spent.
+  # The values are expected to change over time; they live here, not in the code.
+  providers:
+    # An OpenAI-compatible endpoint (Ollama, vLLM, the IssAssist LLM, Azure
+    # OpenAI). Local only when the host is a cluster service name.
+    local:
+      allowed: false
+      endpoint: ""          # must be https://, e.g. https://issassist-llm.issassist.svc:11434/v1
+      model: "qwen2.5:14b"
+      # The model's context window in tokens, as the server runs it (Ollama:
+      # OLLAMA_CONTEXT_LENGTH, or its own default: 4096 on the GPU cluster today).
+      # A prompt plus its answer longer than this is cut by Ollama without a word, so
+      # the API refuses it instead (or shortens the answer, never below 1024 tokens).
+      # Raise it only together with the server's own setting.
+      contextTokens: 4096
+      existingSecret: ""    # optional bearer token, key "api-key"
+      apiKey: ""
+      # In this cluster: no cap, tokens are counted and shown. Own infrastructure (below)
+      # is capped in EUR like any endpoint outside this cluster: both above 0 there.
+      dailyCap: 0
+      dailyCapMax: 0
+      # An endpoint outside this cluster (e.g. the GPU cluster's Ollama) costs money and
+      # is not allowed without a price above 0 for both directions, so the daily cap can
+      # stop it. EUR per million tokens: an internal cost price, never on an invoice.
+      # Empty: no price, so such an endpoint stays unusable.
+      priceInEurPerMtok: ""     # e.g. "0.10"
+      priceOutEurPerMtok: ""
+      # Mutual TLS to the endpoint (first test for the 2026/12/04 demo; to be revisited
+      # before release). All empty: off, and the server is checked against the system
+      # CAs as before. Set all three or none: one without the others fails the render.
+      #   secretName: a kubernetes.io/tls Secret in this namespace (tls.crt + tls.key),
+      #     this installation's client certificate, one per install;
+      #   caConfigMap / caKey: the ConfigMap and key holding the public CA that signed
+      #     the server's certificate. The server is then checked against it only.
+      # Mounted read-only at /etc/issassist-llm-client in the API pod, and nowhere else,
+      # mode 0440: readable by root and the pod's fsGroup only, not by any other uid.
+      #   fsGroup: the API pod's fsGroup while clientTls is set (default 1000, the
+      #     image's own group). A whole number above 0. Change it only where a policy
+      #     (an OpenShift SCC range) requires another.
+      clientTls:
+        secretName: ""
+        caConfigMap: ""
+        caKey: ""
+        fsGroup: 1000
+      # The endpoint outside this cluster is IssTech's own infrastructure (the GPU
+      # cluster): it then counts as local for the Kasten, Overview and Blueprint AI
+      # features, and is still priced and capped like any endpoint outside this cluster
+      # (owner decision D5 = C, 2026/11/27): the render fails without priceIn/OutEurPerMtok
+      # and dailyCap/dailyCapMax above 0. Anonymisation, the salt and the Dark Site lock still apply,
+      # because the data leaves this cluster. Needs clientTls (the render fails without
+      # it); the API also ignores it unless all three files are readable. Staging only:
+      # a first test for the 2026/12/04 demo, to be revisited before release.
+      ownInfrastructure: false
+      # Required with ownInfrastructure: true (owner decision D2 = B, 2026/11/27): the last
+      # day (UTC, YYYY/MM/DD) it counts, today at the earliest and at most 92 days ahead.
+      # The render fails when it is missing, not a real date (2026/02/30 is refused, never
+      # rolled over), past or too far ahead. From the day after, the API uses the endpoint
+      # as an ordinary one outside this cluster (priced, capped, no Kasten/Overview/
+      # Blueprint features) and keeps using it. No automatic renewal: set a new date after
+      # reviewing it.
+      ownInfrastructureUntil: ""
+    claude:
+      allowed: false
+      # Naming a Secret here means the installation owns Claude's key: the web GUI
+      # then shows it as set by the installation and cannot set its own, even when
+      # that Secret does not exist yet. Empty by default so either way works.
+      existingSecret: ""    # e.g. "issassist-ai-anthropic", key "api-key"
+      apiKey: ""
+      dailyCap: 5           # EUR
+      dailyCapMax: 20
+    gemini:
+      allowed: false
+      dailyCap: 5           # EUR
+      dailyCapMax: 20
+    # IBM Bob (slice 4): every analysis runs in a fresh pod of its own, in
+    # `namespace`, created by the API and deleted when it ends. Needs
+    # clusterScoped.create (the chart creates that namespace, its network policy and
+    # the API's permissions there). The operator must accept IBM's licence terms in
+    # the web GUI before Bob can be switched on.
+    bob:
+      allowed: false
+      # Bob's key is for its run pods and is never mounted into the API pod.
+      #   existingSecret: a Secret you created in `namespace` (not this one), key
+      #     "api-key"; the run pods read it, the API knows only its name.
+      #   apiKey: the chart renders it as issassist-ai-bob-key in `namespace`.
+      # Without either, it can be entered in the web GUI.
+      existingSecret: ""
+      apiKey: ""
+      # The regions an operator can choose between in the web GUI (Settings › AI
+      # analysis › IBM Bob), each IBM's gateway for it. Run pods may forward to these
+      # addresses and no other. A key belongs to one Bob instance, in one region.
+      regions:
+        us-east: "https://api.us-east.bob.ibm.com"
+        eu-de: "https://api.eu-de.bob.ibm.com"
+        jp-tok: "https://api.jp-tok.bob.ibm.com"
+      # The region until someone chooses another in the web GUI. One of `regions`.
+      region: "eu-de"
+      # Bob's run namespace and admission policies are cluster-scoped. Empty: rendered
+      # with clusterScoped.create. true or false: Bob decides alone, so it can be set up
+      # where the restore tests' ClusterRole is not wanted.
+      clusterResources: ""
+      # The registry Secret, in the run namespace, the runner and keyproxy images are
+      # pulled with. Empty: the same as the release's. With imageCredentials.username/
+      # password the chart renders it there; with imageCredentials.existingSecret,
+      # create a Secret of that name in the run namespace too. "none": the nodes pull
+      # the images without one (a public or node-authenticated mirror).
+      imagePullSecret: ""
+      namespace: "ai-bob-runs"
+      # The issassist-bob-runner image (issassist-api docker/bob-runner), pinned by
+      # digest: ghcr.io/isstech/issassist-bob-runner@sha256:<digest>. The run
+      # namespace admits pods of exactly this image and nothing else. Empty: Bob is
+      # not set up, and every run says so.
+      image: ""
+      # The key sidecar (mockup §9): ghcr.io/isstech/issassist-bob-keyproxy@sha256:<digest>
+      # (issassist-api docker/bob-keyproxy). Bob gets a fake key; this container
+      # holds the real one and forwards Bob's three calls to gatewayUrl only.
+      keyproxyImage: ""
+      # A customer's own Bob (on-prem), https only. Set, it is the only address, the
+      # region above is only shown, and nothing can be chosen in the web GUI. Empty:
+      # IBM's gateway for the chosen region.
+      gatewayUrl: ""
+      # A run pod is stopped after this long (30 to 900).
+      timeoutSeconds: 180
+      maxTurns: 3
+      # Bob is paid in bobcoins, not EUR. A run never goes past the cap: no one can
+      # confirm past it. dailyCapMax 0 means unpriced, and Bob cannot be switched on.
+      dailyCap: 20          # bobcoins
+      dailyCapMax: 50
+      # The most one run may spend; it gets at most what is left of the day's limit.
+      maxCostPerRunBobcoins: 5
+      # What a run pod may reach: "internet-443" is HTTPS to addresses outside the
+      # cluster's private ranges, and nothing inside the cluster.
+      egress: "internet-443"
+    copilot:
+      allowed: false
+  # Training feed for the IssAssist LLM (IA-0031, isstech-issues#512): each night,
+  # pseudonymised closed cases are uploaded to IssTech's training bucket.
+  # false: never possible here, and the switch under Settings → Reporting says so.
+  # true: an AI Admin (ai_analysis:configure) may switch it on; off until they do.
+  # Needs api.issTechConnect (the Dashboard enrolment) and reporting anonymisation.
+  training:
+    allowed: false
+  # Token metering (phase 1, 2026/11/27): every LLM call IssAssist makes is counted in
+  # this installation — tokens, which feature, which environment, where the model ran —
+  # for the IssAssist LLM licence page. Nothing is sent anywhere by this.
+  metering:
+    # Days each counted call is kept (31 to 3650). The per-day sums the licence page
+    # shows are kept regardless.
+    keepDays: 400
+
+# How the API and the TSM agent log. Applied to both, through the
+# issassist-logging ConfigMap; changing a value restarts their pods.
+logging:
+  # Lowest level written to the pods' output: DEBUG, INFO, WARNING or ERROR.
+  # Support may ask for DEBUG; it is never stored in the database.
+  level: INFO
+  # "text" (the usual line) or "json" (one object per line, for Loki,
+  # Elastic, Splunk and the like). Pod output only; the Logs page is the same.
+  format: text
+  # Days a line is kept for the Logs page and the support download (1-365).
+  keepDays: 30
+  # Lowest level kept in the database: INFO, WARNING or ERROR.
+  storeFrom: INFO
+
+# Sending logs to IssTech support from the Logs page (mission #244).
+support:
+  # false: this installation can never send logs to IssTech, and the switch
+  # under Settings → Configuration → Reporting is hidden. For Dark Sites.
+  # true: an administrator may switch it on there; it is off until they do.
+  # Download .zip works either way. Sending also needs api.issTechConnect.
+  send: true
+
+  # Support packages (isstech-issues#658): Logs → support package. A package of up to
+  # 10 GB is collected in the background, kept on a volume, reviewed by a person with
+  # `logs:send`, and sent to an IssTech support ticket in 256 MB parts.
+  # Off: packages cannot be collected (the page says why); Download .zip and the
+  # Logs dialog's Send work as before.
+  # The defaults below are repeated in the helper issassist.supportPackages
+  # (templates/_helpers.tpl), which applies them to a key that is missing, as on an
+  # upgrade with --reuse-values. Change both together: check_support_packages_render.sh
+  # fails when they differ. To clear a key, set it to "" rather than null: null
+  # removes the key, and a missing key gets the default.
+  packages:
+    enabled: false
+    # The volume the packages are kept on, mounted on the API at
+    # /var/lib/issassist/support (IA_SUPPORT_PACKAGE_DIR = …/packages). It must be
+    # ReadWriteMany when the API runs more than one pod: a package collected on one pod
+    # is downloaded or sent from another. It must be writable by uid/gid 1000 (the API's
+    # user); the pod's fsGroup is 1000 while this is on.
+    # Either name a PVC you created yourself …
+    existingClaim: ""
+    # It must be a PVC of its own: a claim this chart manages (api-postgres,
+    # api-valkey, api-support-packages, …) stops the render.
+    # … or leave existingClaim empty and the chart creates `api-support-packages`:
+    # accessMode below, this size, on this StorageClass (~ = the cluster's default).
+    # Choose an ENCRYPTED StorageClass. Support packages are customer diagnostics
+    # (logs, configuration, host names). RWX storage such as NFS or CephFS usually
+    # carries data across the node network in clear, and may keep it unencrypted on
+    # disk. Use one with encryption in transit and at rest (e.g. NFS with Kerberos
+    # krb5p, CephFS with msgr2 secure mode, or a cloud file service that encrypts),
+    # and the same for an existingClaim.
+    storageClass: ~
+    # ReadWriteMany (default) or ReadWriteOnce; anything else stops the render.
+    # ReadWriteOnce is for single-replica installs whose cluster only offers block
+    # storage (e.g. OpenStack Cinder): it needs exactly one API pod (api.replicas unset
+    # or 1, no autoscaling), or the render stops, because an RWO volume cannot be
+    # mounted by API pods on different nodes. The API is then updated with the
+    # Recreate strategy: the old pod stops before the new one starts, so an upgrade
+    # briefly stops the API. Not read with existingClaim: your own claim decides.
+    accessMode: ReadWriteMany
+    # The volume must be at least maxGb + 12 GB: maxGb of kept packages, plus one
+    # package of up to ~10 GB being written and its temporary files (TMPDIR below).
+    # 32Gi fits the API's default maxGb of 20. The render refuses a size below
+    # maxGb + 10 Gi (maxGb unset counts as 20), and size must be whole Gi (e.g. 40Gi).
+    size: 32Gi
+    # Retention (oldest first; a package being collected or sent is never removed).
+    # Empty = the API's defaults: 14 days, 3 packages, 20 GB. Raising maxGb means
+    # raising size too (at least maxGb + 12 GB).
+    keepDays: ""
+    maxCount: ""
+    maxGb: ""
+    # The storage IssTech uploads support packages to (IA_SUPPORT_PACKAGE_STORAGE_HOSTS),
+    # comma-separated host names. A part is only ever uploaded over HTTPS to exactly one
+    # of these hosts, never to an IP address or a private, loopback or link-local
+    # address. Empty: Send is refused (Download still works). Host names only: no "*",
+    # no scheme, port, path or IP address — anything else stops the render.
+    # The installation must reach these hosts on port 443.
+    storageHosts: "s3.sto1.safedc.net"
+    # The API container's limits while packages are on (review L6). Its temporary files
+    # go to the volume (TMPDIR = /var/lib/issassist/support/tmp), so the node's disk is
+    # not filled by a package being built; ephemeral-storage then only covers logs and
+    # the image's own writes. Set either to "" to leave it unlimited.
+    resources:
+      limits:
+        memory: 4Gi
+        ephemeral-storage: 2Gi
+      requests:
+        memory: 1Gi
+        ephemeral-storage: 512Mi
+
 api:
   enabled: true
-  image: 'ghcr.io/isstech/issassist-api:1.3'
+  # Pinned by digest (isstech-issues#643): <image>[:<tag>]@sha256:<64 hex>. A tag alone
+  # is refused. The tag in front of the digest names the build; the digest is what is
+  # pulled. Your own mirror is used as given; only ghcr.io/isstech/... is moved to
+  # imageCredentials.imageRegistry.
+  image: 'ghcr.io/isstech/issassist-api:1.5.0-695@sha256:5cef90725d314b5380f70229befc2d63631d4bc318d116818a859f03b7c5d209'
+  # The proxies whose X-Forwarded-For / -Proto headers the API trusts, as a
+  # comma-separated list of IP addresses or CIDRs: the ingress controller's pod CIDR or
+  # addresses. Empty (default) trusts none, so logs and the audit trail show the
+  # proxy's address. Never "*": that trusts a header any client can write (refused).
+  # Setting it also trusts X-Forwarded-Proto, so re-test SSO/SAML sign-in afterwards.
+  forwardedAllowIps: ""
+
+  # The API container's securityContext (isstech-issues#682). Set only the keys you want
+  # to change in your own values (`readOnlyRootFilesystem: false`); every other key keeps
+  # the hardened value below, also on an upgrade with --reuse-values. Remove a key with
+  # an empty string (`runAsUser: ""`): Helm drops a `null`, so null cannot remove one.
+  # With the root filesystem read-only the API writes only to
+  # /app/data and /tmp (both emptyDir volumes the chart mounts) and, with
+  # support.packages, its package volume. Set readOnlyRootFilesystem to false only if
+  # something at your site writes elsewhere in the container (an extra file mounted or
+  # copied in by your own tooling). runAsUser/runAsGroup 1000 is the image's `issassist`
+  # user: runAsNonRoot needs a number, the image names its user.
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+    seccompProfile:
+      type: RuntimeDefault
+
+  # Saving the public API URL (Settings > Configuration > General) makes the API call
+  # itself at that URL, with certificate verification always on, to prove the URL points
+  # to this installation (IA-0007 #372). When the URL's certificate is not signed by a
+  # public CA -- an internal CA, or the chart's own self-signed ingress certificate --
+  # name a Secret holding that CA's certificate (PEM). It is mounted read-only into the
+  # API pod; nothing is written to the image. Empty: public CAs only, and saving such a
+  # URL is refused with a message naming this key. A Secret that does not exist does not
+  # stop the API; saving the URL then says the bundle cannot be read.
+  #   kubectl create secret generic issassist-internal-ca --from-file=ca.crt=./ca.pem
+  # With global.ingress.tls.issuerType "disabled", the chart's own self-signed ingress
+  # certificate: name "self-signed-ingress-cert", key "ca.crt".
+  publicUrlCheck:
+    caBundleSecret:
+      name: ""          # e.g. "issassist-internal-ca"
+      key: "ca.crt"
+
+  # IssProtect for DevOps (Kasten), IssAssist 2.0 behind Preview `kasten-blueprints`
+  # (IA-0032/IA-0033). IssTech's tested Kanister Blueprint library ships inside the API
+  # image, so an air-gapped Dark Site has it with no network. `url` names a newer copy
+  # online (the base where `index.json` lives, https only); it is read at most once a
+  # day, each Blueprint is checked against the index's SHA-256, and any failure falls
+  # back to the bundled copy. Empty (default): bundled only. Nothing is ever sent there.
+  kasten:
+    blueprintLibrary:
+      url: ""
 
   service:
     # Can be "ClusterIP", "NodePort" or "LoadBalancer".
@@ -77,15 +415,93 @@ api:
     image: 'postgres:17'
     storageClass: ~
     volumeSize: "10Gi"
+    # Reachable only inside the cluster (ClusterIP) since 1.5.0. NodePort opens
+    # the database on every node's address to anything that can route to the
+    # node network; set it only for a tool outside the cluster that needs it.
+    # Same for every postgres/valkey `service` below.
+    service:
+      type: ClusterIP   # or "NodePort"
+      # nodePort: 30101   # only with type NodePort; this was the fixed port before 1.5.0
+    # A login that can read the schema `avepoint` and nothing else, for
+    # `avepointRunCheck` below. A Job run by every install and upgrade creates
+    # it, or resets its password from `api-postgres-readonly-auth`. Turning this
+    # off later leaves the role in the database.
+    readonlyRole:
+      enabled: false
+
+  # Every morning, check that the AvePoint collection wrote rows that day. The
+  # verdict is the Job's exit status: a Failed job is a failed collection (or a
+  # check that could not read the database, which it says). Needs
+  # `postgres.readonlyRole.enabled`.
+  avepointRunCheck:
+    enabled: false
+    # UTC, 15 minutes after the 06:00 UTC collection (`avepoint.sync_time_utc`).
+    schedule: "15 6 * * *"
+
+  # AvePoint (IssProtect for Cloud).
+  avepoint:
+    # Hosts IssAssist may send the AvePoint partner credential to: the client
+    # secret goes to the token URL, the access token it buys goes to the
+    # customers, services and jobs endpoints. https only, port 443 only, exact
+    # host names, no wildcards. A URL on any other host is refused when it is
+    # saved under Settings > Configuration > AvePoint, and a URL saved before
+    # this list existed is never called: collection for that account fails and
+    # says so. A new AvePoint region is added here.
+    #
+    # An empty list refuses every AvePoint URL (nothing is sent anywhere).
+    # Removing the key keeps these two defaults.
+    allowedHosts:
+      - identity.avepointonlineservices.com
+      - graph.avepointonlineservices.com
 
   valkey:
     storageClass: ~
     volumeSize: "1Gi"
+    service:
+      type: ClusterIP   # or "NodePort"
+      # nodePort: 30102   # only with type NodePort; this was the fixed port before 1.5.0
+
+  # Connection to IssTech's dashboard.
+  #
+  # This does NOT install a dashboard. The dashboard runs at IssTech and is never
+  # deployed at a customer site. These settings only tell this installation how to
+  # reach ours.
+  #
+  # Traffic is one-way: IssAssist calls the dashboard, never the reverse. Nothing
+  # here opens an inbound path.
+  #
+  # Set `url: ""` and this installation never contacts IssTech at all — no
+  # scheduled job, no connection, no traffic. A Dark Site (global.darkSite: true)
+  # never contacts IssTech either, whatever `url` says.
+  #
+  # The address alone sends nothing: until an activation code is given here or an
+  # operator registers under Configuration, the API only logs "not registered".
+  issTechConnect:
+    # IssTech Dashboard. Default for every installation (IA-0084); set "" to switch
+    # the connection off. Ignored when global.darkSite is true.
+    url: "https://dashboard.int.isstech.io"
+
+    # Single-use activation code supplied by IssTech. Exchanged once on first start
+    # for a long-lived credential, then spent — so it is harmless to leave here
+    # afterwards, and it cannot be redeemed twice.
+    #
+    # Held in a Secret rather than the ConfigMap, because it is a credential.
+    activationCode: ""
+
+    # Only needed behind a TLS-inspecting proxy, common on Dark Sites. Give the
+    # in-container path to the proxy's CA certificate and it will be trusted for
+    # this connection. Certificate verification is never disabled — this is the
+    # supported way to work behind such a proxy.
+    caCertPath: ""
 
 webGUI:
   enabled: true
   replicas: 3
-  image: 'ghcr.io/isstech/issassist-webgui:1.3'
+  # Pinned by digest (isstech-issues#643): <image>[:<tag>]@sha256:<64 hex>. A tag alone
+  # is refused. The tag in front of the digest names the build; the digest is what is
+  # pulled. Your own mirror is used as given; only ghcr.io/isstech/... is moved to
+  # imageCredentials.imageRegistry.
+  image: 'ghcr.io/isstech/issassist-webgui:1.5.0-537@sha256:e08b1ea4d56912bc2990a4b777a11817bd88d4cf59797114f1a5c6de17208587'
 
   service:
     # Can be "ClusterIP", "NodePort" or "LoadBalancer".
@@ -97,15 +513,28 @@ webGUI:
 tsmAgent:
   enabled: true
   replicas: 3
-  image: 'ghcr.io/isstech/issassist-tsm-agent:1.3'
+  # Pinned by digest (isstech-issues#643): <image>[:<tag>]@sha256:<64 hex>. A tag alone
+  # is refused. The tag in front of the digest names the build (the agent's images carry only sha-<commit>); the digest is what is
+  # pulled. Your own mirror is used as given; only ghcr.io/isstech/... is moved to
+  # imageCredentials.imageRegistry.
+  image: 'ghcr.io/isstech/issassist-tsm-agent:sha-339a71406c1bb83adcf14a5291e5c113152f8b0e@sha256:09a3c80b4ed673b58702b572b3572c8c33e74e1b3bd3de0c8a69bfd385c599e6'
 
   sync:
+    # These two syncs are jobs inside IssAssist now, scheduled under
+    # Settings -> Configuration -> IBM Storage Protect -> Scheduled work, where
+    # an operator can move them without a release. They show up under Processes
+    # with what they did, like every other job.
+    #
+    # The CronJobs below are the old way of running them and stay switched off.
+    # Turn `useCronJobs` on only to go back to them — and then switch the two
+    # jobs off in the app, or the estate is synced twice.
+    useCronJobs: false
     operationsCenters:
       enabled: true
-      crontab: "*/10 * * * *"  # Sync OCs every 10 minutes minute
+      crontab: "*/10 * * * *"  # Only used when useCronJobs is true.
     dedupStats:
       enabled: true
-      crontab: "0 20 * * *"  # Sync dedup stats every day at 20:00
+      crontab: "0 20 * * *"  # Only used when useCronJobs is true.
 
   service:
     # Can be "ClusterIP", "NodePort" or "LoadBalancer".
@@ -114,7 +543,84 @@ tsmAgent:
     # Define this if type="NodePort":
     # nodePort: 30002
 
+  # The agent's gRPC port, 50051 (#642).
+  grpc:
+    tls:
+      # Mutual TLS between the API and the agent, with the certificates the chart
+      # already issues from its own CA (cert-manager, templates/certificates/):
+      # the agent refuses a caller without a certificate from that CA, and the API
+      # checks the agent's certificate and its name, "tsm-agent". Turn off only on
+      # a development install; leaving the key out is the same as true.
+      #
+      # Whatever this says, a NetworkPolicy lets only the API pods reach 50051.
+      # Not compatible with sync.useCronJobs (the old CronJobs have no
+      # certificate): the render stops and says so.
+      enabled: true
+    # With TLS on, the certificate names the agent answers (#646). Leave it empty:
+    # the chart fills in the API's own names, the ones in its certificate
+    # (api-cert). A list here may only narrow that; any other name stops the
+    # render. There is no setting that turns the check off.
+    allowedClients: []
+
+  tasks:
+    # Seconds the agent waits for an unresponsive worker before aborting it.
+    # A process row whose worker is gone is closed as "unknown" after twice
+    # this (600 s by default), so it stops blocking the nightly data retention.
+    heartbeatTimeout: 300
+
+  # The tape sync (Storage Protect → Tapes). Every query goes through the one
+  # Operations Center, so this caps how many servers it is asked about at once.
+  tapeSync:
+    # Servers asked at the same time, per Operations Center. 1 to 32; anything
+    # else falls back to 4 with a warning in the agent's log.
+    concurrency: 4
+
   restoreTests:
+    # The image of the restore test pods, which holds IBM's backup-archive client
+    # (isstech-issues#643). Pinned by digest: a tag can be moved to other contents,
+    # so the chart refuses one. Pulled IfNotPresent. To use an image you built
+    # yourself, build it from IssTech/tsm-client-docker (the agent runs that
+    # image's /__issassist/entrypoint.py; a pod whose image has none refuses to
+    # start), push it to your registry and put its digest here. Like the images
+    # above, a ghcr.io/isstech/... reference is moved to imageCredentials.imageRegistry
+    # and any other is used as given.
+    image: "ghcr.io/isstech/tsm-client-docker@sha256:f01d21e4bc97c67cd6d7e2b5416589b5f63032c89c27737245f8b712c683038d"
+    # The registry Secret the restore test pods pull that image with, in the
+    # namespace sp-restore-tests:
+    #   ""     (default) the release's own pull Secret: the chart renders
+    #          isstech-repository-auth there from imageCredentials, as it does in
+    #          the release namespace. With imageCredentials.existingSecret set, that
+    #          name is used, and YOU MUST CREATE THAT SECRET IN sp-restore-tests TOO:
+    #          a pod can only use a pull Secret of its own namespace.
+    #   <name> a Secret you created in sp-restore-tests yourself.
+    #   "none" pull without one (an image the nodes can pull anonymously, or a
+    #          Dark Site mirror that needs no login).
+    imagePullSecret: ""
+    # Linux capabilities the restore test pod gets back after dropping all of them
+    # (isstech-issues#685). The pod also runs with seccomp RuntimeDefault and cannot
+    # gain privileges. The default holds those a restore of files as root uses: set
+    # the owner (CHOWN), the permissions and times of files it does not own
+    # (DAC_OVERRIDE, FOWNER), setuid/setgid bits (FSETID), device files (MKNOD) and
+    # file capabilities (SETFCAP). If restore tests fail with "permission denied" or
+    # "operation not permitted", add the capability they need. The list replaces
+    # the default, so repeat the names you keep. Only these 13 names are accepted:
+    # AUDIT_WRITE CHOWN DAC_OVERRIDE FOWNER FSETID KILL MKNOD NET_BIND_SERVICE
+    # SETFCAP SETGID SETPCAP SETUID SYS_CHROOT (all of them = what a container gets
+    # without this setting). [] gives back none. Removed (null): the agent's default,
+    # which is the list below.
+    capabilities: [CHOWN, DAC_OVERRIDE, FOWNER, FSETID, MKNOD, SETFCAP]
+    # Pod Security Admission on the namespace sp-restore-tests (isstech-issues#683).
+    # Kubernetes refuses any pod there that breaks this level, whatever creates it.
+    #   baseline   (default) no privileged pods, host namespaces, host paths or
+    #              capabilities beyond the 13 above. The restore test pod passes it.
+    #   privileged no check at all. Only to rule Pod Security out while
+    #              troubleshooting; set it back afterwards.
+    # Missing or empty means baseline. Any other value stops the render ("restricted"
+    # too: the restore test pod runs as root and would be refused). Pods outside
+    # "restricted" are reported as warnings and in the audit log either way.
+    # Running pods are not evicted when this changes; new pods are checked.
+    podSecurity:
+      enforce: baseline
     # Storage class for restore test volumes.
     # Recommendation: prioritize capacity over random I/O performance.
     storageClass: ~
@@ -145,18 +651,32 @@ tsmAgent:
     image: 'postgres:17'
     storageClass: ~
     volumeSize: "20Gi"
+    service:
+      type: ClusterIP   # or "NodePort"
+      # nodePort: 30103   # only with type NodePort; this was the fixed port before 1.5.0
 
   valkey:
     storageClass: ~
     volumeSize: "1Gi"
+    service:
+      type: ClusterIP   # or "NodePort"
+      # nodePort: 30104   # only with type NodePort; this was the fixed port before 1.5.0
 
 # PgAdmin is a tool used to access the PostgreSQL databases in IssAssist
 # directly. It is hosted under /pgadmin if enabled.
+# pgAdmin: a database console for IssTech support and debugging. No IssAssist component
+# uses it; the API and the TSM agent talk to their Postgres directly.
 pgAdmin:
   enabled: false
 
+  # Publish pgAdmin at <publicDomainName><basePath>/pgadmin. Needs pgAdmin.enabled as
+  # well. Off by default (#686): reach pgAdmin with
+  #   kubectl -n <namespace> port-forward svc/pgadmin 8080:5050
+  # and open http://localhost:8080<basePath>/pgadmin
+  # NOTE: `helm upgrade --reuse-values` keeps the value stored by an older chart (true);
+  # set it explicitly to false there.
   ingress:
-    enabled: true
+    enabled: false
     annotations: { }
 
 # Cluster-scoped resources created by this chart.
@@ -172,6 +692,13 @@ pgAdmin:
 #                                        CLUSTER-WIDE
 #   - RoleBinding manage-sp-restore-tests in sp-restore-tests, binding the
 #                                        tsm-agent ServiceAccount to it
+#   - Role + RoleBinding sp-restore-test-secrets in sp-restore-tests: the
+#                                        tsm-agent may create and delete Secrets
+#                                        there (one per restore test, holding its
+#                                        proxy node password; #644). No get/list.
+#   - Secret isstech-repository-auth in sp-restore-tests, from imageCredentials,
+#                                        unless you bring your own (see
+#                                        tsmAgent.restoreTests.imagePullSecret; #643)
 #
 # Kubernetes RBAC escalation-prevention means whoever installs the chart must
 # already hold those permissions, or hold the `escalate` verb. Either way an
@@ -199,8 +726,200 @@ pgAdmin:
 clusterScoped:
   create: true
 
+# IssProtect for DevOps (Veeam Kasten) — read-only connector.
+#
+# Creates a ServiceAccount, a non-expiring token Secret and a strictly read-only
+# ClusterRole, so IssAssist can be pointed at a cluster running Kasten K10. It is
+# cluster-scoped: leave it off where cluster-wide RBAC is not permitted, and
+# register the cluster with a token you issue yourself instead.
+#
+# Install it on *every* cluster you want monitored, including ones that do not run
+# IssAssist — see the comment at the top of templates/kasten/connector.yaml for the
+# `helm template ... | kubectl apply -f -` form.
+#
+# After installing, collect the three values the configuration page asks for:
+#
+#   kubectl -n <namespace> get secret issassist-kasten-connector-token \
+#     -o jsonpath='{.data.token}' | base64 -d
+#   kubectl -n <namespace> get secret issassist-kasten-connector-token \
+#     -o jsonpath='{.data.ca\.crt}' | base64 -d
+#   kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}'
+kastenConnector:
+  enabled: false
+  serviceAccountName: issassist-kasten-connector
+  # Workload inventory (IA-0031): read pods, deployments, statefulsets, daemonsets,
+  # CRDs and Kanister blueprints/bindings so IssAssist can show which databases run
+  # where and what protects them. Read-only; never Secrets or ConfigMaps. Only an
+  # explicit true grants it. Re-apply the connector on every monitored cluster.
+  # List only. ACCEPTED RISK (security review L2, 2026/11/12): the pod list carries
+  # literal environment values over TLS to the IssAssist API; IssAssist discards them
+  # before storing anything (an allow-list), but they do cross the wire.
+  inventory: false
+  # K10's own pod logs for Logs -> Send logs to IssTech support (IA-0026, #493).
+  # true adds a Role in `namespace` that can list pods and read their logs, and
+  # nothing else (no exec, no Secrets). Only an explicit true grants it. Re-apply the
+  # connector on each monitored cluster where you want it: the cluster page then says
+  # "Pod logs for support: Granted". `namespace` is also given to the IssAssist API
+  # (IA_KASTEN_POD_LOGS_NAMESPACE), so it must be K10's namespace on every cluster.
+  podLogs:
+    enabled: false
+    namespace: kasten-io
+  # "Kasten: what Kasten support asks for" in Logs -> Send logs to IssTech support
+  # (IA-0086, #623): a read-only rebuild of Kasten's k10_debug.sh, without exec.
+  # ON by default; only an explicit false removes it. Adds to the connector:
+  #   ClusterRole: get/list csidrivers, volumesnapshotclasses, apiservices;
+  #   Role `<serviceAccountName>-support` in podLogs.namespace (K10's namespace):
+  #     get/list pods, services, events (core and events.k8s.io), deployments,
+  #     storagerepositories (repositories.kio.kasten.io).
+  # Never Secrets (IssAssist never reads the k10-license Secret), ConfigMaps, exec,
+  # attach or port-forward; nothing can be created, changed or deleted. K10's pod logs
+  # still need podLogs above. Re-apply the connector on every monitored cluster.
+  # Customers who apply their own role instead of this template must add these rights.
+  # ACCEPTED RISK (as L2 for podLogs): listing pods and deployments returns their specs,
+  # literal env values included, over TLS to the IssAssist API, which discards them.
+  supportBundle:
+    enabled: true
+  # Kasten restore tests (IA-0050, #539): restore a restore point into ONE pre-created
+  # restore-test namespace, check the application, scan it (yara below) and empty the
+  # namespace again. Off by default. true renders templates/kasten/restore-tests.yaml:
+  # a SECOND ServiceAccount (never the connector's token) with `admin` in `namespace`
+  # only, a Role there to create RestoreActions (no delete/update), and a ClusterRole to
+  # get/list restore points. Plus deny-all NetworkPolicies, a ResourceQuota and a
+  # LimitRange in that namespace. No cluster-wide namespace rights.
+  # Operator steps, per cluster that runs restore tests:
+  #   1. create the namespace (or createNamespace: true), label it
+  #      issassist.io/restore-test=true and pod-security.kubernetes.io/enforce=baseline,
+  #      and exclude it from every Kasten policy;
+  #   2. apply this template there (see the comment at its top);
+  #   3. register the token of `<serviceAccountName>-token` (in the release namespace,
+  #      never in the restore-test one) for the cluster in IssAssist
+  #      (PUT /kasten/<cluster>/restore-test-access/; needs kasten:edit as well as
+  #      kasten:restore_test:edit);
+  #   4. in IssAssist, a Kasten administrator (kasten:edit) lists the application
+  #      namespaces that may be restore-tested on that cluster. Empty: none, so a
+  #      cluster that also runs other workloads never has them restored by accident.
+  # No Kasten transforms: Kasten 9 accepts them only from a caller allowed to create
+  # TransformSets in its namespace, which this key must not be. Exposure and replicas
+  # are contained in the namespace instead (filters, quota, deny-all, the runner).
+  # ACCEPTED RISK: a restore copies the application's Secrets into the namespace, where
+  # this key can read them. Treat the token like those secrets.
+  restoreTests:
+    enabled: false
+    # Teardown EMPTIES this namespace: never point it at one with anything else in it.
+    # default, kube-*, kasten-io and the release namespace are refused.
+    namespace: issassist-restore-test
+    createNamespace: false
+    serviceAccountName: issassist-restore-test
+    # Register this cluster's restore-test key in IssAssist by itself (2026/11/30), for
+    # an installation where Kasten runs in the SAME cluster as IssAssist. Off by default;
+    # only an explicit true, and only with enabled: true. On: the token Secret above is
+    # mounted read-only (0440, the API pod's fsGroup 1000 unless
+    # aiAnalysis.providers.local.clientTls sets another) into the API pod, and at every
+    # start the API stores it, encrypted, for the Kasten cluster that is this cluster:
+    # the registered Kasten cluster whose CA certificate is EXACTLY this cluster's (the
+    # ca.crt of the connector's token Secret, as the comment above the connector says),
+    # and the token only goes to a server that proves it holds this cluster's CA. It
+    # runs the same checks as a key pasted in the Web UI and also checks the token is
+    # this ServiceAccount's.
+    # A key pasted in the Web UI always wins; remove it there and this one is used.
+    # The allow-list of applications stays a separate, manual step in IssAssist.
+    # A Kasten cluster that is NOT this one: install restore-test-account/ there (the
+    # account only) and paste its token in the Web UI.
+    autoRegister: false
+    # The Kasten cluster's name in IssAssist (Settings -> IssProtect for DevOps), only to
+    # choose when SEVERAL registered clusters have this cluster's CA; it must have it too.
+    # Empty: the one that has it; none or several found registers nothing (API log).
+    autoRegisterCluster: ""
+    # The probe + YARA scanner image (issassist-api docker/restore-scanner), by digest:
+    # ghcr.io/isstech/issassist-restore-scanner@sha256:... Empty: no run starts.
+    # Public image, no pull secret (owner decision 2026/11/26). Pulled WITHOUT
+    # imagePullSecrets on purpose: a registry Secret in the restore-test namespace could be
+    # mounted by any restored pod and would be emptied by teardown. Dark Site: mirror it
+    # to a registry the nodes already authenticate to (containerd/k3s registries.yaml,
+    # OpenShift's global pull secret, ECR node role).
+    image: ""
+    # Kasten's own namespace. Empty: podLogs.namespace (kasten-io). Only used to check
+    # that the key can NOT create TransformSets there (Kasten 9's gate for transforms).
+    kastenNamespace: ""
+    timeoutMinutes: 60          # hard limit per run (10-180); teardown always follows
+    keepOnFailureMaxHours: 72   # most a failed app check is kept for troubleshooting
+    maxReplicas: 1              # every Deployment/StatefulSet is restored with this
+    quota:
+      cpu: "4"
+      memory: 8Gi
+      storage: 200Gi
+      pods: "20"
+  # Ransomware scan of the restored volumes (IA-0051, #540). Needs restoreTests. Rules:
+  # Yara-Rules/rules ransomware set (GPL-2.0, unmodified, pinned) + IssTech's harmless
+  # test rule, baked into the image above, so it works air-gapped.
+  yara:
+    enabled: false
+    maxFileSizeMiB: 256
+
 imageCredentials:
   registry: "ghcr.io"
+
+  # PREFERRED. Name of a docker-registry Secret you create yourself, e.g.
+  #
+  #   kubectl -n <namespace> create secret docker-registry ghcr-pull \
+  #     --docker-server=ghcr.io \
+  #     --docker-username=<github-username> \
+  #     --docker-password=<token with read:packages only>
+  #
+  # Set this and the chart references that Secret instead of templating its own,
+  # so the token never becomes a Helm value.
+  #
+  # This matters: Helm stores user-supplied values in plaintext inside the release
+  # secret, and keeps a copy for every revision. Anyone who can read secrets in the
+  # namespace, or run `helm get values`, can read the token — and no repository
+  # secret scanner ever sees it, because it is not in a repository.
+  existingSecret: ""
+
+  # The image-pull key IssTech manages for this installation (isstech-issues#643).
+  # true: the chart creates an empty pull Secret `isstech-managed-pull` in this
+  # namespace (and in sp-restore-tests), and the API fills it with a key of this
+  # installation's own that the IssTech Dashboard delivers in the daily exchange,
+  # renews before it expires and can revoke. Pods list your own pull Secret above
+  # first and this one second, so your own credential keeps working as it does.
+  # The API may read and change exactly that Secret, nothing else. A Dark Site, or
+  # an installation without a Dashboard connection, gets no key; the Secret stays
+  # empty and is harmless. The chart creates the Secret once, when it is missing
+  # (a pre-install/pre-upgrade hook), so upgrades and rollbacks never change it and
+  # the key never enters the release history. `helm uninstall` leaves it:
+  #   kubectl -n <namespace> delete secret isstech-managed-pull
+  # false: none of this is rendered; only your own pull Secret is used. A Secret
+  # created earlier stays until you delete it as above.
+  managedByIssTech: true
+
+  # The registry IssTech's own images are pulled from (isstech-issues#643 step 3):
+  # every image reference that starts with ghcr.io/isstech/ (api.image, webGUI.image,
+  # tsmAgent.image, tsmAgent.restoreTests.image) is pulled from <imageRegistry>/isstech/…
+  # instead, with the same digest. Any other reference, such as your own mirror, is
+  # never changed. hostname[:port].
+  #   ghcr.io (default): as before; pods use your own pull Secret first and the
+  #           managed one second.
+  #   registry.isstech.io (the managedRegistry below): IssTech's registry, where the
+  #           managed key is the login, so pods list isstech-managed-pull first and
+  #           restore tests pull with it. Needs managedByIssTech: true and outbound
+  #           HTTPS to that host. If you use your own GitHub token, keep ghcr.io.
+  # The default stays ghcr.io until the release that moves IssTech to its registry.
+  imageRegistry: "ghcr.io"
+
+  # The registry host the managed key is for. The API accepts a key from the
+  # Dashboard only when it names this host, and refuses any other. hostname[:port].
+  managedRegistry: "registry.isstech.io"
+
+  # Time limits, in seconds, for writing the managed key: one read or write of a pull
+  # Secret, and a whole installation of a key (which holds a lock the daily exchange
+  # with IssTech waits for). A key not written in time is put back and tried again at
+  # the next exchange. requestSeconds: 0 < n <= 600; installSeconds: 0 < n <= 3600.
+  managedTimeouts:
+    requestSeconds: 30
+    installSeconds: 210
+
+  # DEPRECATED, kept so existing installs keep working. Used only when
+  # existingSecret is empty. Prefer the option above; a token here is stored in
+  # plaintext as described.
   username: "your_github_username"
   password: "your_pat_token"
 
@@ -991,10 +1710,16 @@ superset:
   valkey:
     storageClass: ~
     volumeSize: "1Gi"
+    service:
+      type: ClusterIP   # or "NodePort"
+      # nodePort: 30106   # only with type NodePort; this was the fixed port before 1.5.0
 
   postgres:
     storageClass: ~
     volumeSize: "20Gi"
+    service:
+      type: ClusterIP   # or "NodePort"
+      # nodePort: 30105   # only with type NodePort; this was the fixed port before 1.5.0
 
   # Disable Bitnami-supplied dependencies. We supply our own.
   postgresql:

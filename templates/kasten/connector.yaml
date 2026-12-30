@@ -1,0 +1,407 @@
+{{/*
+IssProtect for DevOps — read-only connector for a Kubernetes cluster running
+Veeam Kasten K10.
+
+What this is
+------------
+IssAssist monitors a Kasten installation by talking to that cluster's *Kubernetes
+API server*, not to K10's own endpoint: policies, backup actions and applications
+are all CRDs. Registering a cluster in IssAssist therefore needs three things —
+the API server URL, a bearer token, and the API server's CA certificate — which
+are exactly the four fields on Settings -> Configuration -> IssProtect for DevOps
+(the fourth being the display name).
+
+This template creates the identity behind that token: a ServiceAccount with a
+ClusterRole that can read what IssAssist needs and nothing else.
+
+Installed on every monitored cluster, not just this one
+------------------------------------------------------
+A customer may run IssAssist in one cluster and Kasten in several others. These
+objects are deliberately free of any dependency on the rest of the chart, so the
+same manifests can be applied to a cluster that has no IssAssist in it:
+
+    helm template issassist . \
+      --set kastenConnector.enabled=true \
+      -s templates/kasten/connector.yaml \
+      | kubectl --context <other-cluster> apply -f -
+
+Read-only, on purpose
+---------------------
+Every verb here is get/list/watch. The connector cannot create, patch or delete
+anything, cannot read Secrets, and cannot reach ConfigMaps. A monitoring
+credential that can start or cancel a backup is a monitoring credential that can
+destroy data by accident; IssAssist has no feature that needs write access to
+Kasten, so the token it holds must not carry any.
+
+About the long-lived token
+--------------------------
+The Secret below is a `kubernetes.io/service-account-token`, which the token
+controller fills with a token that does not expire. Short-lived TokenRequest
+tokens would be better, and cannot be used here: IssAssist stores the token in
+its database and presents it on a schedule, with nothing in the cluster to
+refresh it. The mitigation is the scope above — the worst a leaked token gives an
+attacker is a read-only view of namespace names, node sizes and backup metadata.
+Rotate it by deleting this Secret; the controller issues a new token, which then
+has to be pasted into IssAssist again.
+*/}}
+{{/*
+  `.Values.kastenConnector` is read through `default dict` because it can be
+  absent entirely, not merely unset.
+
+  `--reuse-values` rebases on the last *deployed* release — and a release left in
+  `failed` state is skipped. Staging's revision 47 failed on an unrelated
+  pre-existing Issuer, so the next `--reuse-values` upgrade reached back to
+  revision 46, four days older, where this key had never existed. Go templates do
+  not short-circuit, so `.Values.kastenConnector.enabled` panics on the nil rather
+  than reading as false:
+
+      Error: UPGRADE FAILED: nil pointer evaluating interface {}.enabled
+
+  and that takes down the whole upgrade, not just this template. Reading the map
+  defensively means a values file that has never heard of this feature renders it
+  as off, which is what "default false" is supposed to mean.
+*/}}
+{{- $kastenConnector := .Values.kastenConnector | default dict }}
+{{- if $kastenConnector.enabled }}
+{{/*
+  Defaulted here rather than relied on from values.yaml, because upgrades to a
+  running install are made with `--reuse-values` — which rebases on the *previous
+  release's* user-supplied values and does not pick up a default newly added to
+  the chart. A key introduced in this commit is therefore empty on the first
+  upgrade that enables it, and the objects below render with no name:
+
+      Error: UPGRADE FAILED: could not get information about the resource
+      ServiceAccount "" in namespace ...
+
+  Hit on the first staging upgrade. `default` makes the template correct whether
+  the value reaches it or not.
+*/}}
+{{- $name := $kastenConnector.serviceAccountName | default "issassist-kasten-connector" }}
+{{- /*
+  Support bundle (IA-0086, isstech-issues#623): what Kasten support asks for, rebuilt
+  read-only. ON unless explicitly `false` — the opposite of `inventory` and `podLogs`,
+  because its default is true (owner decision 2026/12/09). A values set that has never
+  heard of the key (an older release rebased on with `--reuse-values`, or a key set to
+  null) therefore renders the rules, which is what "default true" means. Read through
+  `kindIs "map"` so that `supportBundle: false` written as a scalar switches it off
+  instead of being swallowed by `default dict` and reading as on.
+*/}}
+{{- $sbRaw := $kastenConnector.supportBundle }}
+{{- $supportBundle := true }}
+{{- if kindIs "map" $sbRaw }}
+{{- $supportBundle = ne (toString $sbRaw.enabled) "false" }}
+{{- else }}
+{{- $supportBundle = ne (toString $sbRaw) "false" }}
+{{- end }}
+{{- /* K10's namespace: one value for the pod-log Role and the support Role. */}}
+{{- $podLogs := $kastenConnector.podLogs | default dict }}
+{{- $podLogsNs := $podLogs.namespace | default "kasten-io" | toString }}
+{{- if and (or $supportBundle (eq (toString $podLogs.enabled) "true")) (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $podLogsNs)) }}
+{{- fail "kastenConnector.podLogs.namespace must be a Kubernetes namespace name, such as kasten-io" }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: kasten-connector
+    app.kubernetes.io/part-of: issassist
+    app.kubernetes.io/component: monitoring
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}-token
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: kasten-connector
+    app.kubernetes.io/part-of: issassist
+    app.kubernetes.io/component: monitoring
+  annotations:
+    kubernetes.io/service-account.name: {{ $name }}
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: kasten-connector
+    app.kubernetes.io/part-of: issassist
+    app.kubernetes.io/component: monitoring
+rules:
+  # Namespaces are what a Kasten policy selects, so the protected/unprotected
+  # split cannot be computed without them. Labels come with the list — a policy
+  # that selects on real labels rather than on the k10.kasten.io/appNamespace
+  # virtual key is resolved against them.
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch"]
+
+  # Nodes carry the licence count. Only workers are licensed, and the only way to
+  # tell a worker from a control-plane node is the node-role.kubernetes.io/*
+  # labels and the control-plane taints — both of which live on the node object.
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+
+  # Live CPU and memory for the utilisation graphs. Served by metrics-server; if
+  # it is not installed the graphs are empty and nothing else is affected.
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["nodes"]
+    verbs: ["get", "list"]
+
+  # Storage utilisation: requested capacity per claim, and the classes behind it.
+  # Metadata only — the connector never reads the contents of a volume.
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims", "persistentvolumes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses"]
+    verbs: ["get", "list"]
+
+  # Kasten's own objects. Split by API group rather than collapsed into a
+  # wildcard so that a new Kasten release cannot silently widen what this token
+  # can see.
+  - apiGroups: ["config.kio.kasten.io"]
+    resources: ["policies", "policypresets", "profiles"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["actions.kio.kasten.io"]
+    resources:
+      - "backupactions"
+      - "backupclusteractions"
+      - "restoreactions"
+      - "restoreclusteractions"
+      - "exportactions"
+      - "importactions"
+      - "runactions"
+      - "retireactions"
+      - "reportactions"
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps.kio.kasten.io"]
+    resources:
+      - "applications"
+      - "restorepoints"
+      - "clusterrestorepoints"
+      - "restorepointcontents"
+    verbs: ["get", "list"]
+  - apiGroups: ["reporting.kio.kasten.io"]
+    resources: ["reports"]
+    verbs: ["get", "list"]
+  - apiGroups: ["dist.kio.kasten.io"]
+    resources: ["clusters", "distributions"]
+    verbs: ["get", "list"]
+  {{- /*
+    Support bundle (IA-0086, #623), cluster-scoped part: the cluster-wide facts
+    Kasten's k10_debug.sh collects, read instead of exec'd. get/list only, all three
+    are cluster-scoped metadata (no credential lives in any of them):
+    - csidrivers: which CSI drivers are installed (snapshot capability per driver);
+    - volumesnapshotclasses: which class Kasten would snapshot with, and its
+      k10.kasten.io/is-snapshot-class annotation;
+    - apiservices: whether Kasten's aggregated API (aggregatedapis.kio.kasten.io) is
+      Available. Kubernetes cannot narrow `list` by name, so every APIService is
+      listed; IssAssist keeps only Kasten's.
+    storageclasses (above) and persistentvolumeclaims (above) are already granted.
+    On unless `kastenConnector.supportBundle.enabled: false`.
+  */}}
+  {{- if $supportBundle }}
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["csidrivers"]
+    verbs: ["get", "list"]
+  - apiGroups: ["snapshot.storage.k8s.io"]
+    resources: ["volumesnapshotclasses"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apiregistration.k8s.io"]
+    resources: ["apiservices"]
+    verbs: ["get", "list"]
+  {{- end }}
+  {{- /*
+    Workload inventory (IA-0031, isstech-issues#512): which databases and stateful
+    services run in each namespace, on which storage, protected by which Kanister
+    Blueprint. Opt-in with `kastenConnector.inventory: true` (default false); only an
+    explicit true grants it. `list` only (no `get`: the daily collection lists each kind
+    once), never Secrets or ConfigMaps. Kubernetes cannot grant "pods without env", so
+    IssAssist parses an allow-list (image, ports, probe type, replicas, owner, claim
+    names) and drops env, command, args and annotations before anything is stored.
+    ACCEPTED RISK (security review L2, 2026/11/12): literal env values travel over TLS
+    from the cluster to the IssAssist API in the list answer; they are discarded there.
+  */}}
+  {{- if eq (toString $kastenConnector.inventory) "true" }}
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  # Services (IA-0069, isstech-issues#576): the Kasten failure analysis tells the
+  # IssAssist LLM which Service a failed hook named and whether any ready pod backs
+  # it. `list` only; a Service holds a selector and ports, never a credential.
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["list"]
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["list"]
+  - apiGroups: ["cr.kanister.io"]
+    resources: ["blueprints"]
+    verbs: ["list"]
+  - apiGroups: ["config.kio.kasten.io"]
+    resources: ["blueprintbindings"]
+    verbs: ["list"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: kasten-connector
+    app.kubernetes.io/part-of: issassist
+    app.kubernetes.io/component: monitoring
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  kind: ClusterRole
+  name: {{ $name }}
+  apiGroup: rbac.authorization.k8s.io
+{{- /*
+  K10's own pod logs for the support .zip (IA-0026 slice 2, isstech-issues#493).
+  Opt-in with `kastenConnector.podLogs.enabled: true` (default false, decision 10);
+  only an explicit true grants it, as with `inventory`. A **Role** in K10's namespace,
+  never a ClusterRole rule: `list pods` and `get pods/log` there and nowhere else.
+  Never `pods/exec`, `pods/attach`, `pods/portforward`, Secrets or ConfigMaps.
+
+  IssAssist reads the logs only when a person ticks the file and presses Collect now
+  in Logs -> Send logs to IssTech support. Whether the Role is there is asked with a
+  SelfSubjectAccessReview, so the cluster page can say Granted / Not granted without
+  reading a log.
+
+  ACCEPTED RISKS (security review 2026/11/23):
+  - L2: Kubernetes cannot narrow `resourceNames` to pods whose names change, so the
+    Role reads the log of every pod in K10's namespace (auth-svc, gateway, frontend,
+    prometheus too), and `list pods` returns full pod specs, literal env values
+    included, to the IssAssist API over TLS. IssAssist reads only the six K10
+    services it names and discards the specs; the token is wider than what is used.
+  - L3: the cluster page says Granted for any token that may read the logs, a
+    cluster-admin token included, not only for this Role.
+  K10's logs can name namespaces, applications and storage locations; IssAssist
+  anonymises them, and withholds any line that looks like it holds a credential,
+  before anything leaves.
+*/}}
+{{- if eq (toString $podLogs.enabled) "true" }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-podlogs
+  namespace: {{ $podLogsNs }}
+  labels:
+    app.kubernetes.io/name: kasten-connector
+    app.kubernetes.io/part-of: issassist
+    app.kubernetes.io/component: monitoring
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-podlogs
+  namespace: {{ $podLogsNs }}
+  labels:
+    app.kubernetes.io/name: kasten-connector
+    app.kubernetes.io/part-of: issassist
+    app.kubernetes.io/component: monitoring
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  kind: Role
+  name: {{ $name }}-podlogs
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}
+{{- /*
+  Support bundle, namespaced part (IA-0086, isstech-issues#623): "Kasten: what Kasten
+  support asks for" in Logs -> Send logs to IssTech support. A read-only rebuild of
+  Kasten's k10_debug.sh, without any exec: everything that script gathers by running
+  kubectl inside the cluster, IssAssist reads through this token instead.
+
+  A **Role** in K10's namespace (`kastenConnector.podLogs.namespace`, default
+  kasten-io — the same value as the pod-log Role), never a ClusterRole rule. get/list
+  only, on:
+  - pods: status and restarts of every K10 service;
+  - services: which K10 services exist and what they select;
+  - events (core and events.k8s.io): the recent warnings Kasten support reads first;
+  - deployments: the Kasten version, from the image tags of K10's own deployments;
+  - storagerepositories (repositories.kio.kasten.io): repository names and status.
+  Never Secrets, never ConfigMaps, never pods/exec, pods/attach or pods/portforward,
+  never create/update/patch/delete. The pod logs themselves come from the separate,
+  opt-in pod-log Role above; without it the bundle says so and has no logs.
+
+  IssAssist never reads the k10-license Secret (or any Secret): the licence facts
+  Kasten support needs are already on the cluster page, from the nodes rule above.
+
+  ACCEPTED RISK (same as L2 for the pod-log Role, security review 2026/11/23):
+  Kubernetes cannot grant "pods without env", so `list pods` returns full pod specs of
+  K10's namespace, literal env values included, to the IssAssist API over TLS, and
+  `list deployments` the same for the deployment templates. IssAssist keeps an
+  allow-list (name, phase, conditions, restarts, images) and discards the rest before
+  anything is stored or sent. Events can name namespaces, applications and storage
+  locations; they are anonymised with the rest of the bundle before anything leaves.
+
+  On by default (`kastenConnector.supportBundle.enabled`, default true); only an
+  explicit `false` removes it. Customers who apply their own role instead of this
+  template must add these rules themselves.
+*/}}
+{{- if $supportBundle }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-support
+  namespace: {{ $podLogsNs }}
+  labels:
+    app.kubernetes.io/name: kasten-connector
+    app.kubernetes.io/part-of: issassist
+    app.kubernetes.io/component: monitoring
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "events"]
+    verbs: ["get", "list"]
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list"]
+  - apiGroups: ["repositories.kio.kasten.io"]
+    resources: ["storagerepositories"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-support
+  namespace: {{ $podLogsNs }}
+  labels:
+    app.kubernetes.io/name: kasten-connector
+    app.kubernetes.io/part-of: issassist
+    app.kubernetes.io/component: monitoring
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  kind: Role
+  name: {{ $name }}-support
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}
+{{- end }}

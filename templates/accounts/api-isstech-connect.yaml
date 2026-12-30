@@ -1,0 +1,37 @@
+{{- if include "issassist.issTechConnectUrl" . }}
+# Credentials for the connection to IssTech's dashboard.
+#
+# Only rendered when the installation has a dashboard address (the default; not with
+# `url: ""` and never on a Dark Site, see issassist.issTechConnectUrl), so an
+# installation that never connects carries no Secret at all.
+#
+# Two values with very different lifetimes:
+#
+#   activation-code  Single-use, supplied by IssTech, spent on first enrolment.
+#                    Harmless afterwards — it cannot be redeemed twice.
+#
+#   secret-key       Generated here and NEVER rotated casually. It encrypts the
+#                    long-lived credential at rest in the database. Changing it
+#                    makes the stored credential undecryptable and forces
+#                    re-enrolment with a fresh activation code, which means a
+#                    round trip to IssTech.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: api-isstech-connect
+  annotations:
+    # Kept when the connection is switched off (`url: ""`, `global.darkSite`) or the
+    # release is uninstalled: secret-key is the only thing that decrypts the stored
+    # enrolment, and Helm would otherwise delete it with the Secret. Switched on again,
+    # Helm adopts the kept Secret (same release) and patches only activation-code;
+    # secret-key is in no manifest, so it is neither overwritten nor regenerated (the
+    # generator fills a key only when it is missing). To truly reset, delete the
+    # Secret by hand. fix/621-keep-connect-secret, isstech-issues#621.
+    helm.sh/resource-policy: keep
+    # Generated once and preserved across upgrades. Without this the key would be
+    # regenerated on every `helm upgrade`, silently orphaning the stored credential.
+    secret-generator.v1.mittwald.de/autogenerate: "secret-key"
+    secret-generator.v1.mittwald.de/length: "64"
+stringData:
+  activation-code: {{ .Values.api.issTechConnect.activationCode | default "" | quote }}
+{{- end }}

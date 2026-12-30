@@ -1,10 +1,34 @@
+{{- /*
+pgAdmin's own volume: its saved server list, preferences and query history
+(/var/lib/pgadmin).
+
+* Rendered when pgAdmin is on. Until 1.6.0 it was rendered on every install, pgAdmin
+  on or off, and nothing mounted it when off.
+* Also rendered while pgAdmin is off if a PVC named pgadmin already exists in the release
+  namespace (`lookup`). Every installation of an earlier chart has one, and a site that
+  once had pgAdmin on may have settings in it. If it simply disappeared from the render,
+  `helm upgrade` would delete it, and with the usual reclaim policy (Delete) its data.
+  Delete it by hand when it is not needed; the next upgrade then stops tracking it.
+* `helm.sh/resource-policy: keep`: Helm never deletes this PVC, not on upgrade and not on
+  `helm uninstall`. Helm reads that annotation from the live object, so it protects only
+  after one upgrade has put it there; the `lookup` above covers that first upgrade.
+* Where `lookup` cannot read the cluster (helm template, a client-side dry run) it finds
+  nothing, so the PVC is shown only when pgAdmin is on. A GitOps tool that applies that
+  output with pruning would delete the volume; such a deployer keeps pgAdmin on or
+  deletes the volume deliberately.
+Checked by scripts/check_unused_pvcs_render.sh (the lookup half with --live).
+*/}}
+{{- if or .Values.pgAdmin.enabled (lookup "v1" "PersistentVolumeClaim" .Release.Namespace "pgadmin") }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: pgadmin
+  annotations:
+    helm.sh/resource-policy: keep
 spec:
   accessModes:
     - ReadWriteOnce
   resources:
     requests:
       storage: 5Gi
+{{- end }}

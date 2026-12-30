@@ -1,4 +1,22 @@
-{{- if and .Values.tsmAgent.sync.operationsCenters .Values.tsmAgent.enabled }}
+{{/*
+  The two syncs these CronJobs run are jobs inside IssAssist now, scheduled from
+  its own settings. Rendered only when `tsmAgent.sync.useCronJobs` is true, which
+  it is not by default — an upgrade that left them on would sync every estate
+  twice, once on the chart's crontab and once on the operator's schedule.
+
+  Gated on the new key rather than on the existing `enabled` flags on purpose:
+  `helm upgrade --reuse-values` carries an installation's old values forward, and
+  those say enabled: true. A key that did not exist before cannot.
+
+  They call the agent without a client certificate, so with the agent's mutual TLS
+  on (tsmAgent.grpc.tls.enabled, #642, the default) they could only fail every run:
+  the render stops instead. Their pods carry `app.kubernetes.io/component:
+  tsm-agent-sync`, which the agent's NetworkPolicy lets in.
+*/}}
+{{- if and .Values.tsmAgent.sync.useCronJobs .Values.tsmAgent.enabled (eq (include "issassist.agentGrpcTls" .) "true") }}
+{{- fail "tsmAgent.sync.useCronJobs cannot be used with tsmAgent.grpc.tls.enabled (the CronJobs have no client certificate): turn useCronJobs off and use the scheduled jobs in IssAssist, or set tsmAgent.grpc.tls.enabled=false" }}
+{{- end }}
+{{- if and .Values.tsmAgent.sync.useCronJobs .Values.tsmAgent.sync.operationsCenters .Values.tsmAgent.enabled }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -14,6 +32,9 @@ spec:
   jobTemplate:
     spec:
       template:
+        metadata:
+          labels:
+            app.kubernetes.io/component: tsm-agent-sync
         spec:
           # Required: the tsmAgent image lives in the private ghcr.io/isstech
           # registry. Without this, the kubelet falls back to an anonymous pull
@@ -21,10 +42,10 @@ spec:
           # ImagePullBackOff. The Deployments in this chart all carry the same
           # block; these two CronJobs were the only pod specs missing it.
           imagePullSecrets:
-            - name: isstech-repository-auth
+            {{- include "issassist.imagePullSecrets" . | nindent 12 }}
           containers:
             - name: sync-all-operations-centers
-              image: {{ .Values.tsmAgent.image }}
+              image: {{ include "issassist.productImage" (list . "tsmAgent.image" .Values.tsmAgent.image) | quote }}
               imagePullPolicy: IfNotPresent
               command:
                 - /bin/sh
@@ -35,7 +56,7 @@ spec:
 
 ---
 
-{{- if and .Values.tsmAgent.sync.dedupStats .Values.tsmAgent.enabled }}
+{{- if and .Values.tsmAgent.sync.useCronJobs .Values.tsmAgent.sync.dedupStats .Values.tsmAgent.enabled }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -51,6 +72,9 @@ spec:
   jobTemplate:
     spec:
       template:
+        metadata:
+          labels:
+            app.kubernetes.io/component: tsm-agent-sync
         spec:
           # Required: the tsmAgent image lives in the private ghcr.io/isstech
           # registry. Without this, the kubelet falls back to an anonymous pull
@@ -58,10 +82,10 @@ spec:
           # ImagePullBackOff. The Deployments in this chart all carry the same
           # block; these two CronJobs were the only pod specs missing it.
           imagePullSecrets:
-            - name: isstech-repository-auth
+            {{- include "issassist.imagePullSecrets" . | nindent 12 }}
           containers:
             - name: sync-all-dedup-stats
-              image: {{ .Values.tsmAgent.image }}
+              image: {{ include "issassist.productImage" (list . "tsmAgent.image" .Values.tsmAgent.image) | quote }}
               imagePullPolicy: IfNotPresent
               command:
                 - /bin/sh

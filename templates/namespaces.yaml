@@ -1,8 +1,38 @@
+{{- /*
+sp-restore-tests: where the tsm-agent runs the IBM SP restore-test pods.
+
+Pod Security Admission (isstech-issues#683 part 2): the agent's RBAC here
+(clusterroles.yaml sp-restore-tester) lets it create StatefulSets, and RBAC does not
+limit pod specs. Without these labels a compromised agent could start a privileged,
+hostPath or hostNetwork pod and so get root on a node. Kubernetes now refuses such a
+pod itself, instead of relying on the agent's own code.
+  * enforce: tsmAgent.restoreTests.podSecurity.enforce, "baseline" by default. The
+    restore-test pod passes baseline: root, seccomp RuntimeDefault, no privilege
+    escalation, drop ALL plus baseline capabilities only (#685), and only ephemeral,
+    Secret and ConfigMap volumes; no host namespaces, ports or paths. "privileged" is
+    accepted only when named outright (it turns the check off); a missing, null or
+    empty value is baseline. "restricted" is refused: the pod runs as root, so every
+    restore test would fail. Anything else is refused.
+  * warn and audit: always "restricted", for visibility. The restore-test pod does not
+    meet it (root, capabilities), so each one shows up as a warning to its creator and
+    an annotation in the API server's audit log. Nothing is refused by these two.
+  * No *-version labels, as on Kasten's restore-test namespace (kasten/restore-tests.yaml):
+    each check uses the rules of the cluster's own Kubernetes version ("latest").
+Labelling the namespace does not evict running pods; pods created afterwards are checked.
+*/}}
 {{- if .Values.clusterScoped.create }}
+{{- $rt := ((.Values.tsmAgent | default dict).restoreTests | default dict) }}
+{{- $enforce := toString ((($rt.podSecurity | default dict).enforce) | default "baseline") }}
+{{- if not (has $enforce (list "baseline" "privileged")) }}
+{{- fail "tsmAgent.restoreTests.podSecurity.enforce must be baseline (the default) or privileged (no check at all)" }}
+{{- end }}
 apiVersion: v1
 kind: Namespace
 metadata:
   name: sp-restore-tests
   labels:
     app.kubernetes.io/name: issassist
+    pod-security.kubernetes.io/enforce: {{ $enforce }}
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
 {{- end }}

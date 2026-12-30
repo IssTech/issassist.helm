@@ -5,6 +5,13 @@ metadata:
   name: pgadmin
 spec:
   replicas: 1
+  {{- /* Recreate (#682): one pgAdmin pod on a ReadWriteOnce claim. RollingUpdate starts the
+         new pod before the old one stops: on another node it stays Pending on Multi-Attach
+         and the upgrade hangs; on the same node two pgAdmin processes write one SQLite store.
+         Recreate stops it for a moment on every rollout, by design.
+         Checked by scripts/check_rwo_recreate_render.sh. */}}
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: pgadmin
