@@ -415,6 +415,15 @@ api:
     image: 'postgres:17'
     storageClass: ~
     volumeSize: "10Gi"
+    # Memory and CPU the database is guaranteed. With a request the pod is Burstable, not
+    # BestEffort, so the node does not kill it first when memory runs short (as happened
+    # during upgrades on 2026/12/29 and 2026/12/31). No limit by default: a database that
+    # reaches a memory limit is killed outright. To reserve nothing, set
+    # `resources.requests: null` (Helm merges an empty `{}` with these defaults).
+    resources:
+      requests:
+        cpu: 100m
+        memory: 512Mi
     # Reachable only inside the cluster (ClusterIP) since 1.5.0. NodePort opens
     # the database on every node's address to anything that can route to the
     # node network; set it only for a tool outside the cluster that needs it.
@@ -651,6 +660,12 @@ tsmAgent:
     image: 'postgres:17'
     storageClass: ~
     volumeSize: "20Gi"
+    # As api.postgres.resources. 1Gi: the agent's database holds every OC's history and
+    # used about 1.2Gi on staging on 2027/01/01.
+    resources:
+      requests:
+        cpu: 100m
+        memory: 1Gi
     service:
       type: ClusterIP   # or "NodePort"
       # nodePort: 30103   # only with type NodePort; this was the fixed port before 1.5.0
