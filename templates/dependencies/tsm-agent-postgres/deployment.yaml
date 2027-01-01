@@ -53,6 +53,17 @@ spec:
                 -c config_file=/etc/postgresql/postgresql.conf
           ports:
             - containerPort: 5432
+          {{- /* A request makes the pod Burstable rather than BestEffort, which the node
+               kills first when memory runs short: tsm-agent-postgres was SIGKILLed
+               during upgrades (2026/12/29, 2026/12/31). No limit by default. A key
+               missing from older values falls back to the default; requests: null
+               reserves nothing. */}}
+          {{- $pg := .Values.tsmAgent.postgres }}
+          {{- $res := ternary $pg.resources (dict "requests" (dict "cpu" "100m" "memory" "1Gi")) (hasKey $pg "resources") }}
+          {{- with $res }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           env:
             - name: "PGDATA"
               value: "/var/lib/postgresql/data/db"
